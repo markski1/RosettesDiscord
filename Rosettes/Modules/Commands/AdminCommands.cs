@@ -101,54 +101,55 @@ public class AdminCommands : InteractionModuleBase<SocketInteractionContext>
 
         var roles = AutoRolesEngine.GetRolesByCode(code, Context.Guild.Id);
 
-        if (roles != null)
+        if (roles is null || !roles.Any())
         {
-            IEnumerable<AutoRoleEntry> roleEntries = roles.ToList();
-            if (!roleEntries.Any())
+            await RespondAsync("Error. Please make sure you're using the right code in the right guild.", ephemeral: true);
+            return;
+        }
+
+        List<Emoji> emojis = [];
+
+        string text = "";
+
+        var dbGuild = await GuildEngine.GetDbGuild(Context.Guild);
+        var restGuild = await dbGuild.GetDiscordRestReference();
+        var socketGuild = dbGuild.GetDiscordSocketReference();
+
+        EmbedBuilder embed = new()
+        {
+            Color = Color.DarkPurple,
+            Title = AutoRolesEngine.GetNameFromCode(code),
+            Description = " "
+        };
+
+        foreach (var role in roles)
+        {
+            emojis.Add(new Emoji(role.Emote));
+            string roleName = "";
+            if (socketGuild?.GetRole(role.RoleId) != null)
             {
-                await RespondAsync("Error. Please make sure you're using the right code in the right guild.", ephemeral: true);
-                return;
+                roleName = socketGuild.GetRole(role.RoleId).Mention;
             }
-
-            List<Emoji> emojis = [];
-
-            string text = "";
-
-            var dbGuild = await GuildEngine.GetDbGuild(Context.Guild);
-            var restGuild = await dbGuild.GetDiscordRestReference();
-            var socketGuild = dbGuild.GetDiscordSocketReference();
-
-            EmbedBuilder embed = new()
+            else if (restGuild?.GetRole(role.RoleId) != null)
             {
-                Color = Color.DarkPurple,
-                Title = AutoRolesEngine.GetNameFromCode(code),
-                Description = " "
-            };
-
-            foreach (var role in roleEntries)
-            {
-                emojis.Add(new Emoji(role.Emote));
-                string roleName = "";
-                if (socketGuild?.GetRole(role.RoleId) != null)
-                {
-                    roleName = socketGuild.GetRole(role.RoleId).Mention;
-                }
-                else if (restGuild?.GetRole(role.RoleId) != null)
-                {
-                    roleName = restGuild.GetRole(role.RoleId).Mention;
-                }
-                text += $"{role.Emote} - {roleName}\n\n";
+                roleName = restGuild.GetRole(role.RoleId).Mention;
             }
+            text += $"{role.Emote} - {roleName}\n\n";
+        }
 
-            embed.AddField("Available roles: ", text);
+        embed.AddField("Available roles: ", text);
 
-            var mid = await ReplyAsync(embed: embed.Build());
+        var mid = await ReplyAsync(embed: embed.Build());
 
-            await mid.AddReactionsAsync(emojis);
+        await mid.AddReactionsAsync(emojis);
 
-            await GuildEngine.UpdateGuild(dbGuild);
+        await GuildEngine.UpdateGuild(dbGuild);
 
-            await AutoRolesEngine.UpdateGroupMessageId(code, mid.Id);
+        if (!await AutoRolesEngine.UpdateGroupMessageId(code, mid.Id))
+        {
+            await mid.DeleteAsync();
+            await RespondAsync("That autorole group no longer exists.", ephemeral: true);
+            return;
         }
 
         await RespondAsync("Autoroles message created. If you get permissions errors, remember the following:\n\n1. Make sure you did not remove the 'Manage roles' permission when you invited Rosettes into your server.\n2. Make sure the role \"Rosettes\" is higher in the list of roles than the ones which can be chosen.", ephemeral: true);
@@ -167,11 +168,7 @@ public class AdminCommands : InteractionModuleBase<SocketInteractionContext>
         bool enable = !disable;
         ulong logChannel = enable ? Context.Channel.Id : 0;
 
-        if (!await GuildEngine.UpdateRuntimeFieldsFromPanel(
-                dbGuild.Id,
-                dbGuild.DefaultRole,
-                logChannel,
-                dbGuild.FarmChannel))
+        if (!await dbGuild.UpdateSettings(current => current with { LogChannel = logChannel }))
         {
             await RespondAsync("Sorry, that setting could not be saved.", ephemeral: true);
             return;
@@ -196,11 +193,7 @@ public class AdminCommands : InteractionModuleBase<SocketInteractionContext>
         bool restrictToCurrentChannel = dbGuild.FarmChannel != Context.Channel.Id;
         ulong farmChannel = restrictToCurrentChannel ? Context.Channel.Id : 0;
 
-        if (!await GuildEngine.UpdateRuntimeFieldsFromPanel(
-                dbGuild.Id,
-                dbGuild.DefaultRole,
-                dbGuild.LogChannel,
-                farmChannel))
+        if (!await dbGuild.UpdateSettings(current => current with { FarmChannel = farmChannel }))
         {
             await RespondAsync("Sorry, that setting could not be saved.", ephemeral: true);
             return;

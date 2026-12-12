@@ -9,6 +9,7 @@ namespace Rosettes.Modules.Minigame.Pets;
 
 public static class PetEngine
 {
+    private const int RenameCost = 25;
     private static List<Pet> _petCache = [];
     private static readonly Lock PetCacheLock = new();
     private static readonly SemaphoreSlim PetCreationLock = new(1, 1);
@@ -473,7 +474,7 @@ public static class PetEngine
 
         LabelBuilder nameLabel = new();
         nameLabel.WithLabel("Rename your pet");
-        nameLabel.WithDescription($"Costs 25 {FarmEngine.GetItemName("dabloons")}. 3-20 characters.");
+        nameLabel.WithDescription($"Costs {RenameCost} {FarmEngine.GetItemName("dabloons")}. 3-20 characters.");
         nameLabel.WithComponent(nameInput);
 
         ModalBuilder modal = new();
@@ -494,24 +495,22 @@ public static class PetEngine
             return;
         }
 
-        if (await FarmEngine.GetItem(dbUser, "dabloons") < 25)
+        if (newName == pet.GetBareName())
         {
-            await modal.RespondAsync($"You don't have 25 {FarmEngine.GetItemName("dabloons")} to change your pet's name.", ephemeral: true);
+            await modal.RespondAsync("Your pet already has that name.", ephemeral: true);
             return;
         }
 
-        if (!await FarmRepository.TryConsumeInventoryItem(dbUser, "dabloons", 25))
+        if (!await pet.TryRename(newName, RenameCost))
         {
-            await modal.RespondAsync("Your balance changed or could not be updated. Please try again.", ephemeral: true);
+            await modal.RespondAsync($"Could not rename your pet. Make sure you have {RenameCost} {FarmEngine.GetItemName("dabloons")} and try again.", ephemeral: true);
             return;
         }
-
-        pet.SetName(newName);
 
         ContainerBuilder container = Global.MakeRosettesContainer();
         Global.AddTitle(container, "**Name changed!**");
         container.WithTextDisplay($"You have changed your pet's name to {pet.GetName()}");
-        Global.AddFooter(container, $"Cost: 25 {FarmEngine.GetItemName("dabloons")}");
+        Global.AddFooter(container, $"Cost: {RenameCost} {FarmEngine.GetItemName("dabloons")}");
 
         ActionRowBuilder buttonRow = new();
         buttonRow.WithButton(label: $"Pet {pet.GetName()}", customId: $"doPet_{dbUser.Id}", style: ButtonStyle.Primary);

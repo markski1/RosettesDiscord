@@ -282,22 +282,14 @@ public class InternalController : ControllerBase
             request.RandomCommands,
             request.DumbCommands,
             request.Farm,
-            request.VoiceAnnounce);
-
-        if (!ok)
-        {
-            return NotFound(ApiResponse.Error("guild_settings_failed"));
-        }
-
-        bool runtimeOk = await GuildEngine.UpdateRuntimeFieldsFromPanel(
-            guildId,
+            request.VoiceAnnounce,
             request.DefaultRole,
             request.LogChannel,
             request.FarmChannel);
 
-        if (!runtimeOk)
+        if (!ok)
         {
-            return NotFound(ApiResponse.Error("guild_runtime_fields_failed"));
+            return NotFound(ApiResponse.Error("guild_settings_failed"));
         }
 
         return Ok(ApiResponse.Success("guild_settings_updated"));

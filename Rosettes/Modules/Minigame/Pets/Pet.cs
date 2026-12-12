@@ -142,10 +142,11 @@ public class Pet
         return _name;
     }
 
-    public void SetName(string newName)
+    public async Task<bool> TryRename(string newName, int cost)
     {
+        if (!await PetRepository.TryRenamePet(this, newName, cost)) return false;
         _name = newName;
-        _changes.Mark();
+        return true;
     }
 
     public int GetFoundDate()

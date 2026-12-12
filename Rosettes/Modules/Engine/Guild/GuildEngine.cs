@@ -47,14 +47,7 @@ public static class GuildEngine
         guild.SelfTest();
         if (await GuildRepository.UpdateGuild(guild))
         {
-            var runtimeFields = await GuildRepository.GetGuildRuntimeFields(guild.Id);
-            if (runtimeFields is { } fields)
-            {
-                guild.Settings = fields.settings;
-                guild.DefaultRole = fields.defaultRole;
-                guild.LogChannel = fields.logChannel;
-                guild.FarmChannel = fields.farmChannel;
-            }
+            await guild.ReloadSettings();
         }
         else
         {
@@ -100,6 +93,8 @@ public static class GuildEngine
         {
             lock (CacheLock)
             {
+                var existing = _guildCache.Find(item => item.Id == guild.Id);
+                if (existing is not null) return existing;
                 _guildCache.Add(getGuild);
             }
         }
@@ -116,7 +111,8 @@ public static class GuildEngine
         }
         lock (CacheLock)
         {
-            _guildCache = loaded;
+            var cachedIds = _guildCache.Select(guild => guild.Id).ToHashSet();
+            _guildCache.AddRange(loaded.Where(guild => !cachedIds.Contains(guild.Id)));
         }
     }
 
@@ -140,141 +136,58 @@ public static class GuildEngine
         }
     }
 
+    private static async Task<Guild?> FindGuild(ulong guildId)
+    {
+        lock (CacheLock)
+        {
+            var cached = _guildCache.Find(item => item.Id == guildId);
+            if (cached is not null) return cached;
+        }
+
+        var socketGuild = ServiceManager.GetService<DiscordSocketClient>().GetGuild(guildId);
+        if (socketGuild is null) return null;
+        var guild = await GetDbGuild(socketGuild);
+        return guild.IsValid() ? guild : null;
+    }
+
     public static async Task<bool> ReloadRuntimeFields(ulong guildId)
     {
-        var runtimeFields = await GuildRepository.GetGuildRuntimeFields(guildId);
-        if (runtimeFields is null)
-        {
-            return false;
-        }
-
-        Guild? cachedGuild;
-        lock (CacheLock)
-        {
-            cachedGuild = _guildCache.FirstOrDefault(item => item.Id == guildId);
-        }
-
-        if (cachedGuild is null)
-        {
-            var client = ServiceManager.GetService<DiscordSocketClient>();
-            var socketGuild = client.GetGuild(guildId);
-            if (socketGuild is null)
-            {
-                return false;
-            }
-
-            cachedGuild = await LoadGuildFromDatabase(socketGuild);
-            if (!cachedGuild.IsValid())
-            {
-                return false;
-            }
-        }
-
-        cachedGuild.Settings = runtimeFields.Value.settings;
-        cachedGuild.DefaultRole = runtimeFields.Value.defaultRole;
-        cachedGuild.LogChannel = runtimeFields.Value.logChannel;
-        cachedGuild.FarmChannel = runtimeFields.Value.farmChannel;
-        return true;
+        var guild = await FindGuild(guildId);
+        return guild is not null && await guild.ReloadSettings();
     }
 
-    // Settings indexes (kept here so the panel never has to know the internal format):
-    // 0: message parsing, 2: random commands, 3: dumb commands, 4: farm, 5: voice announce.
-    // 1 is unused and preserved as '1'. 6..9 are reserved (preserved as '1').
     public static async Task<bool> UpdateSettingsFromPanel(
-        ulong guildId,
-        bool messageParsing,
-        bool randomCommands,
-        bool dumbCommands,
-        bool farm,
-        bool voiceAnnounce)
+        ulong guildId, bool messageParsing, bool randomCommands, bool dumbCommands, bool farm,
+        bool voiceAnnounce, ulong defaultRole, ulong logChannel, ulong farmChannel)
     {
-        Guild? cachedGuild;
-        lock (CacheLock)
+        var guild = await FindGuild(guildId);
+        if (guild is null) return false;
+
+        return await guild.UpdateSettings(current =>
         {
-            cachedGuild = _guildCache.FirstOrDefault(item => item.Id == guildId);
-        }
-
-        if (cachedGuild is null)
-        {
-            var client = ServiceManager.GetService<DiscordSocketClient>();
-            var socketGuild = client.GetGuild(guildId);
-            if (socketGuild is null)
-            {
-                return false;
-            }
-
-            cachedGuild = await LoadGuildFromDatabase(socketGuild);
-            if (!cachedGuild.IsValid())
-            {
-                return false;
-            }
-        }
-
-        var arr = cachedGuild.Settings.ToCharArray();
-        arr[0] = messageParsing ? '1' : '0';
-        arr[2] = randomCommands ? '1' : '0';
-        arr[3] = dumbCommands ? '1' : '0';
-        arr[4] = farm ? '1' : '0';
-        arr[5] = voiceAnnounce ? '1' : '0';
-        string oldSettings = cachedGuild.Settings;
-        cachedGuild.Settings = new string(arr);
-
-        if (await GuildRepository.SetGuildSettings(cachedGuild)) return true;
-
-        cachedGuild.Settings = oldSettings;
-        return false;
+            var flags = current.Settings.ToCharArray();
+            flags[0] = messageParsing ? '1' : '0';
+            flags[2] = randomCommands ? '1' : '0';
+            flags[3] = dumbCommands ? '1' : '0';
+            flags[4] = farm ? '1' : '0';
+            flags[5] = voiceAnnounce ? '1' : '0';
+            return new GuildSettings(new string(flags), defaultRole, logChannel, farmChannel);
+        });
     }
-
-    public static async Task<bool> UpdateRuntimeFieldsFromPanel(
-        ulong guildId,
-        ulong defaultRole,
-        ulong logChannel,
-        ulong farmChannel)
-    {
-        Guild? cachedGuild;
-        lock (CacheLock)
-        {
-            cachedGuild = _guildCache.FirstOrDefault(item => item.Id == guildId);
-        }
-
-        if (cachedGuild is null)
-        {
-            var client = ServiceManager.GetService<DiscordSocketClient>();
-            var socketGuild = client.GetGuild(guildId);
-            if (socketGuild is null)
-            {
-                return false;
-            }
-
-            cachedGuild = await LoadGuildFromDatabase(socketGuild);
-            if (!cachedGuild.IsValid())
-            {
-                return false;
-            }
-        }
-
-        if (!await GuildRepository.SetGuildRuntimeFields(guildId, defaultRole, logChannel, farmChannel))
-        {
-            return false;
-        }
-
-        cachedGuild.DefaultRole = defaultRole;
-        cachedGuild.LogChannel = logChannel;
-        cachedGuild.FarmChannel = farmChannel;
-        return true;
-    }
-
 }
 
+public sealed record GuildSettings(string Settings, ulong DefaultRole, ulong LogChannel, ulong FarmChannel);
 
 public class Guild
 {
     public ulong Id;
     public ulong Members;
     public ulong OwnerId;
-    public ulong DefaultRole;
-    public ulong LogChannel;
-    public ulong FarmChannel;
+    private readonly SemaphoreSlim _settingsLock = new(1, 1);
+    private volatile GuildSettings _settings;
+    public ulong DefaultRole => _settings.DefaultRole;
+    public ulong LogChannel => _settings.LogChannel;
+    public ulong FarmChannel => _settings.FarmChannel;
     public string NameCache;
     private SocketGuild? _cachedReference;
 
@@ -290,7 +203,7 @@ public class Guild
     // - Char 4: Farm Command toggle
     // - Char 5: Monitor voicechat toggle
     //
-    public string Settings;
+    public string Settings => _settings.Settings;
 
     // normal constructor
     public Guild(SocketGuild? guild)
@@ -308,11 +221,8 @@ public class Guild
             OwnerId = guild.OwnerId;
         }
         _cachedReference = guild;
-        DefaultRole = 0;
         Members = 0;
-        LogChannel = 0;
-        FarmChannel = 0;
-        Settings = "1111111111";
+        _settings = new GuildSettings("1111111111", 0, 0, 0);
     }
 
     // database constructor, used on loading all guilds
@@ -320,13 +230,10 @@ public class Guild
     {
         Id = id;
         Members = members;
-        Settings = settings;
+        _settings = new GuildSettings(settings, defaultrole, logchan, rpgchan);
         NameCache = namecache;
         OwnerId = ownerid;
         _cachedReference = null;
-        DefaultRole = defaultrole;
-        LogChannel = logchan;
-        FarmChannel = rpgchan;
     }
 
     public bool IsValid()
@@ -393,18 +300,43 @@ public class Guild
         return value == '1';
     }
 
-    public async Task<bool> ToggleSetting(int id)
+    public Task<bool> ToggleSetting(int id) => UpdateSettings(current =>
     {
-        string oldSettings = Settings;
-        var mutableSettings = Settings.ToCharArray();
-        var newSetting = mutableSettings[id] == '0' ? '1' : '0';
-        mutableSettings[id] = newSetting;
-        Settings = new string(mutableSettings);
+        var flags = current.Settings.ToCharArray();
+        flags[id] = flags[id] == '0' ? '1' : '0';
+        return current with { Settings = new string(flags) };
+    });
 
-        if (await GuildRepository.SetGuildSettings(this)) return true;
+    public async Task<bool> UpdateSettings(Func<GuildSettings, GuildSettings> change)
+    {
+        await _settingsLock.WaitAsync();
+        try
+        {
+            var next = change(_settings);
+            if (!await GuildRepository.SetGuildSettings(Id, next)) return false;
+            _settings = next;
+            return true;
+        }
+        finally
+        {
+            _settingsLock.Release();
+        }
+    }
 
-        Settings = oldSettings;
-        return false;
+    internal async Task<bool> ReloadSettings()
+    {
+        await _settingsLock.WaitAsync();
+        try
+        {
+            var settings = await GuildRepository.GetGuildRuntimeFields(Id);
+            if (settings is null) return false;
+            _settings = settings;
+            return true;
+        }
+        finally
+        {
+            _settingsLock.Release();
+        }
     }
 
     private async Task<IGuildUser?> GetGuildUser(ulong userid)

@@ -61,19 +61,17 @@ public class GuildRepository
         }
     }
 
-    public static async Task<bool> SetGuildSettings(Guild guild)
+    public static async Task<bool> SetGuildSettings(ulong id, GuildSettings fields)
     {
         using var db = DatabasePool.GetConnection();
-
         const string sql = """
-                           UPDATE guilds
-                           SET settings = @Settings
-                           WHERE id = @Id
-                           """;
-
+            UPDATE guilds
+            SET settings = @Settings, defaultrole = @DefaultRole, logchan = @LogChannel, rpgchan = @FarmChannel
+            WHERE id = @id
+            """;
         try
         {
-            return await db.ExecuteAsync(sql, new { guild.Settings, guild.Id }) > 0;
+            return await db.ExecuteAsync(sql, new { id, fields.Settings, fields.DefaultRole, fields.LogChannel, fields.FarmChannel }) == 1;
         }
         catch (Exception ex)
         {
@@ -82,38 +80,13 @@ public class GuildRepository
         }
     }
 
-    public static async Task<bool> SetGuildRuntimeFields(ulong guildId, ulong defaultRole, ulong logChannel, ulong farmChannel)
+    public static async Task<GuildSettings?> GetGuildRuntimeFields(ulong guildId)
     {
         using var db = DatabasePool.GetConnection();
-
-        const string sql = """
-                           UPDATE guilds
-                           SET defaultrole = @defaultRole, logchan = @logChannel, rpgchan = @farmChannel
-                           WHERE id = @id
-                           """;
-
+        const string sql = "SELECT settings, defaultrole, logchan AS LogChannel, rpgchan AS FarmChannel FROM guilds WHERE id=@guildId";
         try
         {
-            return await db.ExecuteAsync(sql, new { id = guildId, defaultRole, logChannel, farmChannel }) > 0;
-        }
-        catch (Exception ex)
-        {
-            Global.GenerateErrorMessage("sql-setguildruntimefields", $"sqlException code {ex.Message}");
-            return false;
-        }
-    }
-
-    public static async Task<(string settings, ulong defaultRole, ulong logChannel, ulong farmChannel)?> GetGuildRuntimeFields(ulong guildId)
-    {
-        using var db = DatabasePool.GetConnection();
-
-        const string sql = "SELECT settings, defaultrole, logchan, rpgchan FROM guilds WHERE id=@id";
-
-        try
-        {
-            var row = await db.QueryFirstOrDefaultAsync(sql, new { id = guildId });
-            if (row is null) return null;
-            return ((string)row.settings, (ulong)row.defaultrole, (ulong)row.logchan, (ulong)row.rpgchan);
+            return await db.QuerySingleOrDefaultAsync<GuildSettings>(sql, new { guildId });
         }
         catch (Exception ex)
         {
@@ -148,12 +121,12 @@ public class GuildRepository
 
         const string sql = """
                            UPDATE guilds
-                           SET id=@Id, namecache=@NameCache, members=@Members, ownerid=@OwnerId, logchan=@LogChannel, rpgchan=@FarmChannel
+                           SET namecache=@NameCache, members=@Members, ownerid=@OwnerId
                            WHERE id = @Id
                            """;
         try
         {
-            return await db.ExecuteAsync(sql, new { guild.Id, guild.NameCache, guild.Members, guild.Settings, guild.OwnerId, guild.LogChannel, guild.FarmChannel }) > 0;
+            return await db.ExecuteAsync(sql, new { guild.Id, guild.NameCache, guild.Members, guild.OwnerId }) > 0;
         }
         catch (Exception ex)
         {
