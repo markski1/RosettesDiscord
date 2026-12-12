@@ -74,7 +74,7 @@ public static class PetEngine
         }
     }
 
-    public static async Task<Pet?> EnsurePetExists(ulong ownerId, int index)
+    private static async Task<Pet?> EnsurePetExists(ulong ownerId, int index)
     {
         await PetCreationLock.WaitAsync();
         try
@@ -87,10 +87,8 @@ public static class PetEngine
 
             if (pet is not null) return pet;
 
-            pet = new(index, ownerId, "[not named]");
-            int? petId = await PetRepository.InsertPet(pet);
-            if (petId is null) return null;
-            pet.Id = petId.Value;
+            pet = await PetRepository.GetOrCreatePet(ownerId, index);
+            if (pet is null) return null;
 
             lock (PetCacheLock)
             {
@@ -106,12 +104,8 @@ public static class PetEngine
 
     public static async Task<Pet?> GetUserPet(User user)
     {
-        if (user.MainPet <= 0) return null;
-        await EnsurePetExists(user.Id, user.MainPet);
-        lock (PetCacheLock)
-        {
-            return _petCache.Find(x => x.OwnerId == user.Id && x.Index == user.MainPet);
-        }
+        int index = user.MainPet;
+        return index > 0 ? await EnsurePetExists(user.Id, index) : null;
     }
 
     private static List<Pet> GetAllUserPets(User user)
@@ -282,9 +276,7 @@ public static class PetEngine
             if (attempts == 4) return 0;
         }
         
-        await EnsurePetExists(dbUser.Id, pet);
-
-        return pet;
+        return await EnsurePetExists(dbUser.Id, pet) is null ? 0 : pet;
     }
 
     public static async Task SetDefaultPet(SocketMessageComponent component)

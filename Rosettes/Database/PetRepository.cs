@@ -6,57 +6,26 @@ namespace Rosettes.Database;
 
 public abstract class PetRepository
 {
+    private const string SelectPets = "SELECT pet_id, pet_index, owner_id, pet_name, exp, times_pet, found_date, happiness FROM pets";
+
     public static async Task<IEnumerable<Pet>> GetAllPetsAsync()
     {
         using var db = DatabasePool.GetConnection();
-
-        const string sql = "SELECT pet_id, pet_index, owner_id, pet_name, exp, times_pet, found_date, happiness FROM pets";
-
-        try
-        {
-            return await db.QueryAsync<Pet>(sql, new { });
-        }
-        catch (Exception ex)
-        {
-            Global.GenerateErrorMessage("sql-getallpets", $"sqlException code {ex.Message}");
-            return new List<Pet>();
-        }
+        return await db.QueryAsync<Pet>(SelectPets);
     }
 
-    public static async Task<bool> CheckHasPet(ulong userId, int petSpeciesId)
+    public static async Task<Pet?> GetOrCreatePet(ulong ownerId, int index)
     {
         using var db = DatabasePool.GetConnection();
-        
-        const string sql = "SELECT count(1) FROM pets WHERE owner_id=@userId AND pet_index=@petSpeciesId";
+        const string sql = """
+            INSERT INTO pets (pet_index, owner_id, pet_name, found_date)
+            VALUES (@Index, @OwnerId, '[not named]', @FoundDate)
+            ON DUPLICATE KEY UPDATE pet_id = pet_id;
+            """ + SelectPets + " WHERE owner_id = @OwnerId AND pet_index = @Index";
 
         try
         {
-            return await db.QueryFirstOrDefaultAsync<bool>(sql, new { userId, petSpeciesId });
-        }
-        catch (Exception ex)
-        {
-            Global.GenerateErrorMessage("sql-checkhaspet", $"sqlException code {ex.Message}");
-            return false;
-        }
-    }
-
-    public static async Task<int?> InsertPet(Pet pet)
-    {
-        using var db = DatabasePool.GetConnection();
-
-        var sql = """
-                  INSERT INTO pets (pet_index, owner_id, pet_name, found_date)
-                  VALUES(@Index, @ownerId, @Name, @FoundDate)
-                  """;
-
-        try
-        {
-            await db.ExecuteAsync(sql, new { pet.Index, pet.OwnerId, Name = pet.GetBareName(), FoundDate = pet.GetFoundDate() });
-
-            sql = "SELECT pet_id FROM pets WHERE owner_id=@ownerId AND pet_index=@Index";
-            var result = await db.QueryAsync<int>(sql,
-                                          new { pet.OwnerId, pet.Index });
-            return result.Single();
+            return await db.QuerySingleAsync<Pet>(sql, new { Index = index, OwnerId = ownerId, FoundDate = Global.CurrentUnix() });
         }
         catch (Exception ex)
         {

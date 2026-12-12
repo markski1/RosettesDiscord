@@ -3,7 +3,6 @@ using Discord.WebSocket;
 using Rosettes.Core;
 using Rosettes.Database;
 using Rosettes.Managers;
-using Rosettes.Modules.Minigame.Pets;
 
 namespace Rosettes.Modules.Engine;
 
@@ -23,18 +22,8 @@ public static class UserEngine
 
         try
         {
-            // Snapshot dirty users before iterating so concurrent cache additions don't cause
-            // a 'collection modified during enumeration' exception.
-            var dirtyUsers = snapshot.Where(u => u.Dirty).ToList();
-
-            foreach (User user in dirtyUsers)
-            {
-                // Names are kept fresh in GetDbUser (no Discord API calls needed here).
-                if (await UserRepository.UpdateUser(user))
-                {
-                    user.Dirty = false;
-                }
-            }
+            foreach (User user in snapshot)
+                await user.Changes.SaveAsync(user, UserRepository.UpdateUser);
         }
         catch (Exception e)
         {
@@ -134,12 +123,12 @@ public static class UserEngine
         if (cached.NameCache != newName)
         {
             cached.NameCache = newName;
-            cached.Dirty = true;
+            cached.Changes.Mark();
         }
         if (cached.Username != user.Username)
         {
             cached.Username = user.Username;
-            cached.Dirty = true;
+            cached.Changes.Mark();
         }
     }
 
@@ -168,12 +157,13 @@ public static class UserEngine
 public class User
 {
     public ulong Id { get; }
-    public int MainPet { get; set; }
-    public int Exp { get; set; }
+    public int MainPet { get; private set; }
+    public int Exp => _exp;
+    private int _exp;
     public string NameCache { get; set; }
     public string Username { get; set; }
 
-    public bool Dirty { get; set; }
+    internal readonly PendingChanges Changes = new();
 
     // timers
     private int LastFished { get; set; }
@@ -195,7 +185,6 @@ public class User
         }
         LastFished = 0;
         MainPet = 0;
-        Exp = 0;
     }
 
     // database constructor, used on loading users
@@ -206,7 +195,7 @@ public class User
         Username = username;
         NameCache = namecache;
         MainPet = mainpet;
-        Exp = exp;
+        _exp = exp;
     }
 
     public bool IsValid()
@@ -223,7 +212,11 @@ public class User
         if (userReference is null) return NameCache;
 
         var nameGot = userReference.GlobalName ?? userReference.Username;
-        NameCache = nameGot;
+        if (NameCache != nameGot)
+        {
+            NameCache = nameGot;
+            Changes.Mark();
+        }
         return NameCache;
     }
 
@@ -248,19 +241,15 @@ public class User
     {
         if (MainPet == id) return;
         MainPet = id;
-        Dirty = true;
-        if (MainPet > 0)
-        {
-            _ = PetEngine.EnsurePetExists(Id, MainPet);
-        }
+        Changes.Mark();
     }
 
     // returns 0 unless adding exp resulted in a level up, in which case returns the level.
     public string AddExp(int amount)
     {
         int level = GetLevel();
-        Exp += amount;
-        Dirty = true;
+        Interlocked.Add(ref _exp, amount);
+        Changes.Mark();
         if (GetLevel() > level)
         {
             return $"+{amount} exp, leveled up";

@@ -6,7 +6,6 @@ using Rosettes.Database;
 using Rosettes.Modules.Commands.Alarms;
 using Rosettes.Modules.Engine;
 using Rosettes.Modules.Engine.Guild;
-using Rosettes.Modules.Minigame.Pets;
 
 namespace Rosettes.Managers;
 
@@ -56,11 +55,9 @@ public static class EventManager
         }
 
 
-        Settings.LoadDatabaseObj();
         await UserEngine.LoadAllUsersFromDatabase();
         _ = Task.Run(async () =>
         {
-            await PetEngine.LoadAllPetsFromDatabase();
             await GuildEngine.LoadAllGuildsFromDatabase();
             await AlarmManager.LoadAllAlarmsFromDatabase();
             await AutoRolesEngine.SyncWithDatabase();

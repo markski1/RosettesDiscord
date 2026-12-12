@@ -27,18 +27,7 @@ public class Pet
     public int LastInteracted = 0;
     public int LastPet = 0;
     public int LastFed = 0;
-    public bool SyncUpToDate = false;
-
-    public Pet(int index, ulong owner_id, string name)
-    {
-        Index = index;
-        OwnerId = owner_id;
-        _name = name;
-        _foundDate = Global.CurrentUnix();
-        _timesPet = 0;
-        _exp = 0;
-        _happiness = 100;
-    }
+    private readonly PendingChanges _changes = new();
 
     public Pet(int pet_id, int pet_index, ulong owner_id, string pet_name, int exp, int times_pet, int found_date, int happiness)
     {
@@ -54,6 +43,7 @@ public class Pet
         if (_foundDate == 0)
         {
             _foundDate = Global.CurrentUnix();
+            _changes.Mark();
         }
     }
 
@@ -75,7 +65,7 @@ public class Pet
             ModifyHappiness(+happiness); // add anywhere from 8 to 17% happiness
             AddExp(1);
             _timesPet++;
-            SyncUpToDate = false;
+            _changes.Mark();
             return happiness;
         }
     }
@@ -94,7 +84,7 @@ public class Pet
             int happinessMod = Global.Randomize(10) + 5;
             ModifyHappiness(+happinessMod); // add anywhere from 5 to 14% happiness
             AddExp(1);
-            SyncUpToDate = false;
+            _changes.Mark();
             return (FeedStatus.Allowed, happinessMod);
         }
     }
@@ -110,9 +100,13 @@ public class Pet
 
     public void ModifyHappiness(int modify)
     {
-        _happiness += modify;
-        if (_happiness > 100) _happiness = 100;
-        if (_happiness < 0) _happiness = 0;
+        lock (_interactionLock)
+        {
+            int value = Math.Clamp(_happiness + modify, 0, 100);
+            if (value == _happiness) return;
+            _happiness = value;
+            _changes.Mark();
+        }
     }
 
     // Returns the pet's custom name, or the generic animal name if the pet has not been named.
@@ -128,7 +122,7 @@ public class Pet
         return PetEngine.PetNames(Index);
     }
 
-    public void AddExp(int exp)
+    private void AddExp(int exp)
     {
         _exp += exp;
     }
@@ -151,7 +145,7 @@ public class Pet
     public void SetName(string newName)
     {
         _name = newName;
-        SyncUpToDate = false;
+        _changes.Mark();
     }
 
     public int GetFoundDate()
@@ -164,11 +158,5 @@ public class Pet
         return _happiness;
     }
 
-    public async Task<bool> UpdateSelf()
-    {
-        if (SyncUpToDate) return false;
-        if (!await PetRepository.UpdatePet(this)) return false;
-        SyncUpToDate = true;
-        return true;
-    }
+    public Task UpdateSelf() => _changes.SaveAsync(this, PetRepository.UpdatePet);
 }

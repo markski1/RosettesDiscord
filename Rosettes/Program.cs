@@ -1,4 +1,11 @@
 ﻿using Rosettes.Core;
+using Rosettes.Database;
+using Rosettes.Modules.Minigame.Pets;
+
+Settings.LoadDatabaseObj();
+await DatabaseMigrations.ApplyAsync();
+await PetEngine.LoadAllPetsFromDatabase();
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();

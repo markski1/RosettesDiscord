@@ -124,7 +124,8 @@ CREATE TABLE IF NOT EXISTS `pets` (
   `times_pet` int(11) DEFAULT 0,
   `happiness` int(11) DEFAULT 100,
   `found_date` int(11) DEFAULT 0,
-  PRIMARY KEY (`pet_id`)
+  PRIMARY KEY (`pet_id`),
+  UNIQUE KEY `uq_pets_owner_species` (`owner_id`, `pet_index`)
 ) ENGINE=InnoDB AUTO_INCREMENT=159 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- La exportación de datos fue deseleccionada.
@@ -225,6 +226,7 @@ CREATE TABLE IF NOT EXISTS `users_inventory` (
   `garbage` int(11) NOT NULL DEFAULT 0,
   `pets` varchar(31) NOT NULL DEFAULT '000000000000000000000000000000' COMMENT 'Where each digit represents if the user has a given pet or not.',
   `plots` int(10) NOT NULL DEFAULT 1,
+  `plots_degraded` int(11) NOT NULL DEFAULT 0,
   `tomato` int(11) NOT NULL DEFAULT 0,
   `carrot` int(11) NOT NULL DEFAULT 0,
   `potato` int(11) NOT NULL DEFAULT 0,
