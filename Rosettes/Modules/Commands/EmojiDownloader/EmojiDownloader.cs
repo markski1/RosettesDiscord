@@ -18,19 +18,13 @@ public partial class EmojiDownloader
 
         EmbedBuilder embed = await Global.MakeRosettesEmbed();
 
-        embed.Title = "Exporting emoji.";
-
-        EmbedFieldBuilder statusField = new() { Name = "Status" };
-
-        embed.AddField(statusField);
-
         if (emoteAmount < 1)
         {
             await serverContext.Interaction.RespondAsync("There are no custom emoji in this server, or I failed to retrieve them for some reason.");
             return;
         }
 
-        statusField.Value = $"Progress: `0/{emoteAmount}`";
+        embed.Description = $"Exporting emoji - 0 of {emoteAmount}";
         await serverContext.Interaction.RespondAsync(embed: embed.Build());
 
         string serverName = serverContext.Guild.Name.Replace(" ", "");
@@ -53,7 +47,7 @@ public partial class EmojiDownloader
 
                 if (progress % 3 != 0) continue;
 
-                statusField.Value = $"Progress: `{progress}/{emoteAmount}`";
+                embed.Description = $"Exporting emoji - {progress} of {emoteAmount}";
                 try
                 {
                     await serverContext.Interaction.ModifyOriginalResponseAsync(x => x.Embed = embed.Build());
@@ -66,7 +60,7 @@ public partial class EmojiDownloader
             }
         }
 
-        statusField.Value = "Progress: `Done exporting. Uploading, please wait...`";
+        embed.Description = "Emoji exported. Uploading the archive…";
         await serverContext.Interaction.ModifyOriginalResponseAsync(x => x.Embed = embed.Build());
 
         try
@@ -77,7 +71,8 @@ public partial class EmojiDownloader
         }
         catch (Exception ex)
         {
-            statusField.Value = "Progress: `Failed. Sorry, the error has been reported.`";
+            embed.Color = Global.ErrorColor;
+            embed.Description = "Couldn’t upload the archive. The error has been reported.";
             Global.GenerateErrorMessage("emojiExporter", $"{ex}");
             await serverContext.Interaction.ModifyOriginalResponseAsync(x => x.Embed = embed.Build());
         }

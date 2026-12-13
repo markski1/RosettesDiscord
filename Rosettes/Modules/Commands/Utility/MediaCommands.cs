@@ -54,31 +54,16 @@ public class MediaCommands : InteractionModuleBase<SocketInteractionContext>
         {
             var dbUser = await UserEngine.GetDbUser(Context.User);
             EmbedBuilder embed = await Global.MakeRosettesEmbed(dbUser);
-            if (isNewChat) embed.Footer = new EmbedFooterBuilder { Text = "Use `/chat` to respond, or `/chat clear` and I'll forget this conversation." };
-            embed.AddField("Question", question);
-            if (response.Length < 1024)
+            if (isNewChat) embed.WithFooter("Continue with /chat or start over with /chat clear.");
+            string quote = Format.Quote(question.ReplaceLineEndings("\n"));
+            if (response.Length < 3000 && quote.Length + response.Length + 2 <= EmbedBuilder.MaxDescriptionLength)
             {
-                embed.AddField("Answer", response);
-                await FollowupAsync(embed: embed.Build());
-            }
-            else if (response.Length < 3000)
-            {
-                List<string> parts = SplitResponse(response);
-                bool first = true;
-                foreach (var part in parts)
-                {
-                    if (first)
-                    {
-                        embed.AddField("Answer", part);
-                        first = false;
-                    }
-                    else embed.AddField("-", part);
-                }
+                embed.Description = $"{quote}\n\n{response}";
                 await FollowupAsync(embed: embed.Build());
             }
             else
             {
-                embed.AddField("Answer", "Response attached as file due to character count constraints.");
+                embed.Description = $"{quote}\n\nThe full answer is attached.";
 
                 var bytes = Encoding.UTF8.GetBytes(response);
                 await using var ms = new MemoryStream(bytes);
@@ -357,14 +342,13 @@ public class MediaCommands : InteractionModuleBase<SocketInteractionContext>
         {
             EmbedBuilder embed = await Global.MakeRosettesEmbed();
 
-            embed.Title = "Video download failure.";
-
-            EmbedFieldBuilder result = new() { Name = "Result", Value = message, IsInline = true };
-            embed.AddField(result);
+            embed.Color = Global.ErrorColor;
+            embed.Title = "Couldn’t download the video";
+            embed.Description = message;
 
             if (mediaUri is not null && !mediaUri.Contains("127.0.0.1"))
             {
-                embed.AddField("Instead...", $"Have a [Direct link]({mediaUri}).");
+                embed.Description += $"\n[Open video directly]({mediaUri})";
                 await FollowupAsync(embed: embed.Build());
             }
             else
@@ -419,38 +403,5 @@ public class MediaCommands : InteractionModuleBase<SocketInteractionContext>
             var uid = ulong.Parse(m.Groups["id"].Value);
             return idToName.TryGetValue(uid, out var name) ? $"@{name}" : m.Value;
         });
-    }
-
-    private static List<string> SplitResponse(string text)
-    {
-        List<string> parts = [];
-        while (text.Length > 0)
-        {
-            if (text.Length <= 1024)
-            {
-                parts.Add(text);
-                break;
-            }
-            int splitAt = FindSplitPoint(text, 1024);
-            string part = text[..splitAt];
-            parts.Add(part);
-            text = text[splitAt..].TrimStart();
-        }
-        return parts;
-    }
-
-    private static int FindSplitPoint(string text, int maxLen)
-    {
-        int pos = maxLen;
-        while (pos > 0)
-        {
-            char c = text[pos - 1];
-            if (c is '.' or '\n')
-            {
-                return pos;
-            }
-            pos--;
-        }
-        return maxLen;
     }
 }

@@ -109,13 +109,18 @@ public record Poll(
 {
     public MessageComponent BuildButtons()
     {
+        static string Label(string option, uint votes)
+        {
+            return $"{option} - {votes} {(votes == 1 ? "vote" : "votes")}";
+        }
+
         var buttons = new ComponentBuilder()
-            .WithButton($"{Option1} - {Count1} votes", "1", row: 0)
-            .WithButton($"{Option2} - {Count2} votes", "2", row: 1);
+            .WithButton(Label(Option1, Count1), "1", ButtonStyle.Secondary, emote: new Emoji("1️⃣"), row: 0)
+            .WithButton(Label(Option2, Count2), "2", ButtonStyle.Secondary, emote: new Emoji("2️⃣"), row: 1);
         if (Option3 != "NOT_PROVIDED")
-            buttons.WithButton($"{Option3} - {Count3} votes", "3", row: 2);
+            buttons.WithButton(Label(Option3, Count3), "3", ButtonStyle.Secondary, emote: new Emoji("3️⃣"), row: 2);
         if (Option4 != "NOT_PROVIDED")
-            buttons.WithButton($"{Option4} - {Count4} votes", "4", row: 3);
+            buttons.WithButton(Label(Option4, Count4), "4", ButtonStyle.Secondary, emote: new Emoji("4️⃣"), row: 3);
         return buttons.Build();
     }
 }

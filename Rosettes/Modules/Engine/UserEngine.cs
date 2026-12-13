@@ -244,17 +244,13 @@ public class User
         Changes.Mark();
     }
 
-    // returns 0 unless adding exp resulted in a level up, in which case returns the level.
     public string AddExp(int amount)
     {
         int level = GetLevel();
         Interlocked.Add(ref _exp, amount);
         Changes.Mark();
-        if (GetLevel() > level)
-        {
-            return $"+{amount} exp, leveled up";
-        }
-        return $"+{amount} exp";
+        int newLevel = GetLevel();
+        return newLevel > level ? $"+{amount} XP - Level {newLevel}!" : $"+{amount} XP";
     }
 
     public int GetLevel()

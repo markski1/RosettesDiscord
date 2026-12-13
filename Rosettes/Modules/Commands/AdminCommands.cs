@@ -46,7 +46,7 @@ public class AdminCommands : InteractionModuleBase<SocketInteractionContext>
 
         EmbedBuilder embed = await Global.MakeRosettesEmbed();
         embed.Title = question;
-        embed.Footer = new EmbedFooterBuilder { Text = "Choose one option, it cannot be changed.\nVoting is anonymous." };
+        embed.Footer = new EmbedFooterBuilder { Text = "One anonymous vote per person. Votes are final." };
 
         if (string.IsNullOrEmpty(option3)) option3 = "NOT_PROVIDED";
         if (string.IsNullOrEmpty(option4)) option4 = "NOT_PROVIDED";
@@ -110,12 +110,8 @@ public class AdminCommands : InteractionModuleBase<SocketInteractionContext>
         var restGuild = await dbGuild.GetDiscordRestReference();
         var socketGuild = dbGuild.GetDiscordSocketReference();
 
-        EmbedBuilder embed = new()
-        {
-            Color = Color.DarkPurple,
-            Title = AutoRolesEngine.GetNameFromCode(code),
-            Description = " "
-        };
+        var embed = await Global.MakeRosettesEmbed();
+        embed.Title = AutoRolesEngine.GetNameFromCode(code);
 
         foreach (var role in roles)
         {
@@ -129,10 +125,11 @@ public class AdminCommands : InteractionModuleBase<SocketInteractionContext>
             {
                 roleName = restGuild.GetRole(role.RoleId).Mention;
             }
-            text += $"{role.Emote} - {roleName}\n\n";
+            text += $"{role.Emote}  {roleName}\n";
         }
 
-        embed.AddField("Available roles: ", text);
+        embed.Description = text.TrimEnd();
+        embed.WithFooter("React to add a role. Remove your reaction to give it up.");
 
         var mid = await ReplyAsync(embed: embed.Build());
 
@@ -221,9 +218,9 @@ public class AdminCommands : InteractionModuleBase<SocketInteractionContext>
 
         EmbedBuilder embed = await Global.MakeRosettesEmbed();
 
-        embed.Title = $"{dbGuild.NameCache} | Settings";
-
-        embed.Footer = new EmbedFooterBuilder { Text = "You may also use the web panel for more comprehensive settings,\nsuch as setting up AutoRoles.\nhttps://rosettes.markski.ar/" };
+        embed.Title = $"{dbGuild.NameCache} - Settings";
+        embed.Description = "Use `/setfarmchan` for farming and `/setlogchan` for join and leave logs.\n" +
+                            "Manage autoroles and other settings in the [web panel](https://rosettes.markski.ar/).";
 
         await RespondAsync(embed: embed.Build(), components: component);
 
@@ -235,31 +232,16 @@ public static class AdminHelper
 {
     public static MessageComponent GetGuildSettingsButtons(Guild dbGuild)
     {
-        ActionRowBuilder firstRow = new();
-        string enabledText = dbGuild.MessageAnalysis() ? "Enabled" : "Disabled";
-        firstRow.WithButton($"Message parsing: {enabledText}", "toggle_msg");
+        static string State(bool enabled)
+        {
+            return enabled ? "on" : "off";
+        }
 
-        ActionRowBuilder secondRow = new();
-        enabledText = dbGuild.AllowsFarm() ? "Enabled" : "Disabled";
-        secondRow.WithButton($"Farm minigame: {enabledText}", "toggle_farm");
-
-        enabledText = dbGuild.MonitorsVc() ? "Enabled" : "Disabled";
-        secondRow.WithButton($"Announce VC joins/quit: {enabledText}", "toggle_monitorvc");
-
-        ActionRowBuilder fourthRow = new();
-        fourthRow.WithButton("/setfarmchan - Sets channel for farm minigame", "null_1", style: ButtonStyle.Secondary, disabled: true);
-        fourthRow.WithButton("/setlogchan - Sets channel to report users joining and leaving the guild", "null_2", style: ButtonStyle.Secondary, disabled: true);
-
-        ComponentBuilder comps = new();
-
-        comps
-            .AddRow(firstRow)
-            .AddRow(secondRow)
-            // .AddRow(thirdRow)
-            .AddRow(fourthRow);
-
-
-        return comps.Build();
+        return new ComponentBuilder()
+            .WithButton($"Message parsing - {State(dbGuild.MessageAnalysis())}", "toggle_msg", ButtonStyle.Secondary, emote: new Emoji("💬"))
+            .WithButton($"Farm - {State(dbGuild.AllowsFarm())}", "toggle_farm", ButtonStyle.Secondary, emote: new Emoji("🌱"))
+            .WithButton($"Voice alerts - {State(dbGuild.MonitorsVc())}", "toggle_monitorvc", ButtonStyle.Secondary, emote: new Emoji("🔊"))
+            .Build();
     }
 
     public static async Task ChangeSettings(SocketMessageComponent component)

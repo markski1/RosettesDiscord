@@ -5,7 +5,6 @@ using JikanDotNet;
 using PokeApiNet;
 using Rosettes.Managers;
 using Rosettes.Modules.Engine;
-using Rosettes.Modules.Minigame.Pets;
 
 namespace Rosettes.Core;
 
@@ -43,65 +42,40 @@ public static class Global
             TaskContinuationOptions.OnlyOnFaulted);
     }
 
-    public static async Task<EmbedBuilder> MakeRosettesEmbed(User? dbUser = null)
-    {
-        EmbedBuilder embed = new()
-        {
-            Color = Color.DarkPurple
-        };
+    public static readonly Color Accent = new(147, 123, 222); // Violet
+    public static readonly Color GreenAccent = new(78, 172, 116); // Leaf green
+    public static readonly Color BlueAccent = new(77, 159, 218); // Ocean blue
+    public static readonly Color RoseAccent = new(219, 126, 166); // Rose pink
+    public static readonly Color GoldAccent = new(222, 167, 65); // Warm gold
+    public static readonly Color ErrorColor = new(211, 83, 83); // Coral red
 
+    public static async Task<EmbedBuilder> MakeRosettesEmbed(User? dbUser = null, Color? accentColor = null)
+    {
+        EmbedBuilder embed = new() { Color = accentColor ?? Accent };
         if (dbUser is not null)
         {
             var author = await dbUser.GetDiscordReference();
-
-            EmbedAuthorBuilder authorEmbed = new();
-            embed.Author = authorEmbed;
-
-            authorEmbed.Name += $"{await dbUser.GetName()} [{dbUser.GetLevel()}]";
-            authorEmbed.IconUrl = author?.GetDisplayAvatarUrl();
-
-            var pet = await PetEngine.GetUserPet(dbUser);
-            if (pet is not null)
-            {
-                authorEmbed.Name += $" [{pet.GetName(onlyEmoji: true)}]";
-            }
+            embed.WithAuthor(author?.GlobalName ?? author?.Username ?? dbUser.NameCache, author?.GetDisplayAvatarUrl());
         }
-
-        // Transparent pixel
-        embed.ThumbnailUrl = "https://markski.ar/images/trans.png";
-
         return embed;
     }
 
     public static ContainerBuilder MakeRosettesContainer(Color? accentColor = null)
     {
         ContainerBuilder container = new();
-        container.WithAccentColor(accentColor ?? Color.DarkPurple);
+        container.WithAccentColor(accentColor ?? Accent);
         return container;
-    }
-
-    public static void AddTitle(ContainerBuilder container, string title)
-    {
-        container.WithTextDisplay(title);
-        container.WithSeparator(SeparatorSpacingSize.Small, isDivider: true);
     }
 
     public static void AddFooter(ContainerBuilder container, string text)
     {
-        container.WithSeparator(SeparatorSpacingSize.Small, isDivider: true);
-        container.WithTextDisplay(text);
+        container.WithTextDisplay($"-# {text}");
     }
 
-    public static async Task AddAuthorFooter(ContainerBuilder container, User dbUser)
+    public static void AddAuthorFooter(ContainerBuilder container, User user, string? details = null)
     {
-        string authorText = $"{await dbUser.GetName()} [{dbUser.GetLevel()}]";
-
-        var pet = await PetEngine.GetUserPet(dbUser);
-        if (pet is not null)
-            authorText += $" [{pet.GetName(onlyEmoji: true)}]";
-
-        container.WithSeparator(SeparatorSpacingSize.Small, isDivider: true);
-        container.WithTextDisplay(authorText);
+        details ??= $"Level {user.GetLevel()}";
+        AddFooter(container, $"{Format.Sanitize(user.NameCache)} - {details}");
     }
 
     public static void GenerateErrorMessage(string source, string error)

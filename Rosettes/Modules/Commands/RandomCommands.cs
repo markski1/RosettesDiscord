@@ -56,13 +56,11 @@ public class RandomCommands : InteractionModuleBase<SocketInteractionContext>
             return;
         }
 
-        EmbedBuilder embed = await Global.MakeRosettesEmbed(dbUser);
-
-        embed.WithTitle($"Rolled {diceCount}d{diceFaces}.");
+        EmbedBuilder embed = await Global.MakeRosettesEmbed(dbUser, Global.GoldAccent);
 
         if (diceCount == 1)
         {
-            embed.WithDescription($"Result: {Global.Randomize(diceFaces) + 1}");
+            embed.WithDescription($"1d{diceFaces} - **{Global.Randomize(diceFaces) + 1}**");
         }
         else
         {
@@ -70,8 +68,10 @@ public class RandomCommands : InteractionModuleBase<SocketInteractionContext>
 
             for (int i = 0; i < diceCount; i++) results.Add(Global.Randomize(diceFaces) + 1);
 
-            embed.AddField("Roll results", string.Join(", ", results));
-            embed.AddField("Total", $"{results.Sum()}; average value {results.Sum() / diceCount}.");
+            int total = results.Sum();
+            embed.Title = $"{diceCount}d{diceFaces} - {total} total";
+            embed.Description = string.Join(", ", results);
+            embed.WithFooter($"Average {total / diceCount}");
         }
 
         await RespondAsync(embed: embed.Build());
@@ -83,11 +83,10 @@ public class RandomCommands : InteractionModuleBase<SocketInteractionContext>
         string[] coinSides = [face1, face2];
 
         var dbUser = await UserEngine.GetDbUser(Context.User);
-        EmbedBuilder embed = await Global.MakeRosettesEmbed(dbUser);
-        embed.Title = "A coin is thrown in the air...";
-        embed.Description = $"{face1} in one side, {face2} in the other.";
-
-        embed.AddField("Result:", $"{coinSides[Global.Randomize(0, 2)]}");
+        EmbedBuilder embed = await Global.MakeRosettesEmbed(dbUser, Global.GoldAccent);
+        embed.Description = $"Coin toss - **{coinSides[Global.Randomize(0, 2)]}**";
+        string sides = $"{face1} or {face2}";
+        if (sides.Length <= EmbedFooterBuilder.MaxFooterTextLength) embed.WithFooter(sides);
 
         await RespondAsync(embed: embed.Build());
     }

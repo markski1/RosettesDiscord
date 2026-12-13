@@ -135,10 +135,10 @@ public class DumbCommands : InteractionModuleBase<SocketInteractionContext>
             board += "\n";
         }
 
-        EmbedBuilder embed = await Global.MakeRosettesEmbed();
+        EmbedBuilder embed = await Global.MakeRosettesEmbed(accentColor: Global.GoldAccent);
 
-        embed.Title = $"{anEmoji}-Sweeper! - {diffName} difficulty.";
-        embed.Description = $"In a {gridWidth}x{gridHeight} board; clear all the free squares, avoid the {mineCount} {anEmoji}'s.";
+        embed.Title = $"Minesweeper - {diffName}";
+        embed.Description = $"{gridWidth} × {gridHeight} - Clear the board without hitting any of the {mineCount} {anEmoji}.";
 
         await RespondAsync(embed: embed.Build());
         // if the difficulty is 3, we send the first chunk of the board first.

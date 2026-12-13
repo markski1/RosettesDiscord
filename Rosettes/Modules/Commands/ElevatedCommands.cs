@@ -31,21 +31,13 @@ public class ElevatedCommands : InteractionModuleBase<SocketInteractionContext>
         var client = ServiceManager.GetService<DiscordSocketClient>();
 
         EmbedBuilder embed = await Global.MakeRosettesEmbed();
-        embed.Title = "About Rosettes.";
-        embed.Description = "A simple, free, open source discord bot.";
+        embed.Title = "Rosettes";
+        embed.Url = "https://markski.ar/rosettes";
         embed.ThumbnailUrl = "https://markski.ar/images/rosettes.png";
-
-        embed.AddField("Working set", $"{(ulong)(proc.PrivateMemorySize64 / 1024):N0} Kb", inline: true);
-        embed.AddField("Threads", $"{proc.Threads.Count}", inline: true);
-        embed.AddField("Currently serving", $"{client.Guilds.Sum(x => x.MemberCount)} users, across {client.Guilds.Count} guilds.");
-        embed.AddField("Uptime", runtimeText, inline: true);
-        embed.AddField("Ping to Discord", $"{client.Latency}ms", inline: true);
-
-        embed.AddField("Learn about me", "<https://markski.ar/rosettes>");
-
-        EmbedFooterBuilder footer = new() { Text = "Good morning, Dave." };
-
-        embed.Footer = footer;
+        embed.Description = $"A free, open source Discord bot.\n{client.Guilds.Sum(x => x.MemberCount):N0} users across {client.Guilds.Count:N0} servers.";
+        embed.AddField("Uptime", runtimeText, true);
+        embed.AddField("Discord latency", $"{client.Latency} ms", true);
+        embed.WithFooter($"{proc.PrivateMemorySize64 / 1048576.0:N1} MiB private memory - {proc.Threads.Count} threads");
 
         await RespondAsync(embed: embed.Build());
     }

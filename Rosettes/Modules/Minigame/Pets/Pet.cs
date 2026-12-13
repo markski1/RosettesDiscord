@@ -1,5 +1,6 @@
 ﻿using Rosettes.Core;
 using Rosettes.Database;
+using Rosettes.Modules.Engine;
 
 // ReSharper disable InconsistentNaming
 
@@ -11,10 +12,12 @@ public class Pet
     {
         Allowed,
         InvalidFood,
-        Cooldown
+        Cooldown,
+        InventoryError
     }
 
     private readonly object _interactionLock = new();
+    private readonly SemaphoreSlim _feeding = new(1, 1);
     public int Id;
     public int Index;
     private int _timesPet;
@@ -47,13 +50,6 @@ public class Pet
         }
     }
 
-    public string GetEmoji()
-    {
-        return PetEngine.PetEmojis(Index);
-    }
-
-    // If the animal can be pet, apply the appropiate effects and return the gained happiness.
-    // Otherwise, return a negative.
     public int? DoPet()
     {
         lock (_interactionLock)
@@ -61,8 +57,7 @@ public class Pet
             if (Global.CurrentUnix() <= LastPet) return null;
 
             LastPet = Global.CurrentUnix() + 30;
-            int happiness = Global.Randomize(10) + 8;
-            ModifyHappiness(+happiness); // add anywhere from 8 to 17% happiness
+            int happiness = ModifyHappiness(Global.Randomize(10) + 8);
             AddExp(1);
             _timesPet++;
             _changes.Mark();
@@ -70,50 +65,49 @@ public class Pet
         }
     }
 
-    public (FeedStatus Status, int HappinessGained) DoFeed(string foodItem)
+    public async Task<(FeedStatus Status, int HappinessGained)> TryFeed(User user, string foodItem)
     {
-        lock (_interactionLock)
+        if (!PetEngine.AcceptablePetMeal(foodItem)) return (FeedStatus.InvalidFood, 0);
+
+        await _feeding.WaitAsync();
+
+        try
         {
-            if (!PetEngine.AcceptablePetMeal(foodItem))
-                return (FeedStatus.InvalidFood, 0);
+            if (Global.CurrentUnix() <= LastFed) return (FeedStatus.Cooldown, 0);
+            if (!await FarmRepository.TryConsumeInventoryItem(user, foodItem, 1))
+                return (FeedStatus.InventoryError, 0);
 
-            if (Global.CurrentUnix() <= LastFed)
-                return (FeedStatus.Cooldown, 0);
-
-            LastFed = Global.CurrentUnix() + 300;
-            int happinessMod = Global.Randomize(10) + 5;
-            ModifyHappiness(+happinessMod); // add anywhere from 5 to 14% happiness
-            AddExp(1);
-            _changes.Mark();
-            return (FeedStatus.Allowed, happinessMod);
+            lock (_interactionLock)
+            {
+                LastFed = Global.CurrentUnix() + 300;
+                int happiness = ModifyHappiness(Global.Randomize(10) + 5);
+                AddExp(1);
+                _changes.Mark();
+                return (FeedStatus.Allowed, happiness);
+            }
+        }
+        finally
+        {
+            _feeding.Release();
         }
     }
 
-    public FeedStatus CanFeed(string foodItem)
-    {
-        lock (_interactionLock)
-        {
-            if (!PetEngine.AcceptablePetMeal(foodItem)) return FeedStatus.InvalidFood;
-            return Global.CurrentUnix() <= LastFed ? FeedStatus.Cooldown : FeedStatus.Allowed;
-        }
-    }
-
-    public void ModifyHappiness(int modify)
+    public int ModifyHappiness(int modify)
     {
         lock (_interactionLock)
         {
             int value = Math.Clamp(_happiness + modify, 0, 100);
-            if (value == _happiness) return;
+            int change = value - _happiness;
+            if (change == 0) return 0;
             _happiness = value;
             _changes.Mark();
+            return change;
         }
     }
 
     // Returns the pet's custom name, or the generic animal name if the pet has not been named.
-    public string GetName(bool onlyEmoji = false)
+    public string GetName()
     {
-        if (onlyEmoji) return PetEngine.PetEmojis(Index);
-
         if (_name != "[not named]")
         {
             return $"{PetEngine.PetEmojis(Index)} {_name}";

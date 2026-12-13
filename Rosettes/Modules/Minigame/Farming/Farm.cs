@@ -67,14 +67,6 @@ public static class Farm
             _ => "Good"
         };
 
-    private static string QualityStars(CropQuality quality) =>
-        quality switch
-        {
-            CropQuality.Great => "⭐⭐⭐",
-            CropQuality.Bad => "⭐",
-            _ => "⭐⭐"
-        };
-
     private static Crop BuildCropForPlot(User dbUser, int cropType, int plotId)
     {
         // 3-second buffers on each to print a rounded-up time.
@@ -97,104 +89,85 @@ public static class Farm
     public static async Task ShowFarm(SocketInteraction interaction, IUser user)
     {
         User dbUser = await UserEngine.GetDbUser(user);
-        ContainerBuilder container = Global.MakeRosettesContainer(FarmEngine.FarmColor);
-
-        Global.AddTitle(container, "### 🌾 Your Farm");
-
-        List<Crop> crops = (await FarmRepository.GetUserCrops(dbUser)).ToList();
-        var cropsByPlot = crops.ToDictionary(c => c.PlotId);
-
+        var crops = await FarmRepository.GetUserCrops(dbUser);
         int plots = await FarmRepository.FetchInventoryItem(dbUser, "plots");
         var degradedPlots = await FarmEngine.GetDegradedPlots(dbUser);
+        int seeds = await FarmEngine.GetItem(dbUser, "seedbag");
+        int dabloons = await FarmEngine.GetItem(dbUser, "dabloons");
 
+        var farm = BuildFarm(dbUser, crops, plots, degradedPlots, seeds, dabloons);
+        await FarmEngine.SendResponseAsync(interaction, components: farm, flags: MessageFlags.ComponentsV2);
+    }
+
+    private static MessageComponent BuildFarm(User dbUser, IEnumerable<Crop> crops, int plots,
+        List<int> degradedPlots, int seeds, int dabloons)
+    {
+        var container = Global.MakeRosettesContainer(Global.GreenAccent);
+        container.WithTextDisplay("### Your farm");
+        var cropsByPlot = crops.ToDictionary(c => c.PlotId);
         bool anyCanBePlanted = false;
         bool anyCanBeWatered = false;
         bool anyCanBeHarvested = false;
 
         int now = Now();
 
-        string plotLines = "";
-
+        List<string> plotLines = [];
         for (int i = 1; i <= plots; i++)
         {
             if (degradedPlots.Contains(i))
             {
-                plotLines += $"🥀 **Plot {i}** - *Withered. Needs restoration (100 🐾).*\n";
+                plotLines.Add($"Plot {i} - Withered");
                 continue;
             }
 
-            if (!cropsByPlot.TryGetValue(i, out var currentCrop))
+            if (!cropsByPlot.TryGetValue(i, out var crop))
             {
-                plotLines += $"🟫 **Plot {i}** - *Empty, ready for seeds.*\n";
+                plotLines.Add($"Plot {i} - Empty");
                 anyCanBePlanted = true;
+                continue;
             }
-            else if (currentCrop.UnixGrowth < now)
-            {
-                plotLines += $"{CropEmoji(currentCrop.CropType)} **Plot {i}** - **Ready to harvest.**\n";
-                anyCanBeHarvested = true;
-            }
-            else if (currentCrop.UnixNextWater < now)
-            {
-                plotLines += $"💧 **Plot {i}** - *Needs water.* - Harvest <t:{currentCrop.UnixGrowth}:R>\n";
-                anyCanBeWatered = true;
-            }
-            else
-            {
-                string extra = currentCrop.UnixGrowth > currentCrop.UnixNextWater
-                    ? $" - Water <t:{currentCrop.UnixNextWater}:R>"
-                    : "";
-                plotLines += $"🌱 **Plot {i}** - Harvest <t:{currentCrop.UnixGrowth}:R>{extra}\n";
-            }
+
+            plotLines.Add(DescribeCrop(crop, now));
+            if (crop.UnixGrowth < now) anyCanBeHarvested = true;
+            else if (crop.UnixNextWater < now) anyCanBeWatered = true;
         }
 
-        container.WithTextDisplay(plotLines.TrimEnd());
+        container.WithTextDisplay(string.Join("\n", plotLines));
+        bool canFish = dbUser.CanFish();
+        string fishing = canFish ? "Fishing available" : $"Fish again <t:{dbUser.GetFishTime()}:R>";
+        container.WithTextDisplay($"{seeds} {Pluralize(seeds, "seed", "seeds")} - {dabloons} dabloons - {fishing}");
 
-        string fishText = dbUser.GetFishTime() < now
-            ? "*You can fish right now.*"
-            : $"Available again <t:{dbUser.GetFishTime()}:R>.";
-
-        container.WithTextDisplay($"🎣 **Fishing Pond** - {fishText}");
-
-        int seeds = await FarmRepository.FetchInventoryItem(dbUser, "seedbag");
-        int dabloons = await FarmEngine.GetItem(dbUser, "dabloons");
-        int occupied = cropsByPlot.Count;
-
-        Global.AddFooter(container, $"🌱 {seeds} seeds  •  🐾 {dabloons} dabloons  •  🌿 {occupied}/{plots} plots");
-
-        if (anyCanBeHarvested || anyCanBePlanted || anyCanBeWatered || degradedPlots.Count > 0)
+        ActionRowBuilder actions = new();
+        if (anyCanBeHarvested) actions.WithButton("Harvest", "crops_harvest", ButtonStyle.Success, emote: new Emoji("🌾"));
+        if (anyCanBeWatered) actions.WithButton("Water", "crops_water", ButtonStyle.Secondary, emote: new Emoji("💧"));
+        if (anyCanBePlanted)
         {
-            ActionRowBuilder farmActionRow = new();
-            if (anyCanBeHarvested)
-                farmActionRow.WithButton(label: "Harvest", customId: "crops_harvest", style: ButtonStyle.Success, emote: new Emoji("🌾"));
-            if (anyCanBeWatered)
-                farmActionRow.WithButton(label: "Water", customId: "crops_water", style: ButtonStyle.Success, emote: new Emoji("💧"));
-            if (anyCanBePlanted)
-                farmActionRow.WithButton(label: "Plant", customId: "crops_plant", style: ButtonStyle.Success, emote: new Emoji("🌱"));
-            if (degradedPlots.Count > 0)
-                farmActionRow.WithButton(label: $"Restore ({degradedPlots.Count})", customId: "plots_repair", style: ButtonStyle.Danger, emote: new Emoji("🔧"));
-            container.WithActionRow(farmActionRow);
+            if (seeds > 0) actions.WithButton("Plant", "crops_plant", ButtonStyle.Secondary, emote: new Emoji("🌱"));
+            else actions.WithButton("Shop", "shop", ButtonStyle.Secondary, emote: new Emoji("🛒"));
         }
+        if (degradedPlots.Count > 0)
+        {
+            Global.AddFooter(container, $"Restore all withered plots for {FarmEngine.RestoreCost} dabloons.");
+            actions.WithButton("Restore", "plots_repair", ButtonStyle.Secondary, emote: new Emoji("🔧"));
+        }
+        if (canFish) actions.WithButton("Fish", "fish", ButtonStyle.Secondary, emote: new Emoji("🎣"));
+        actions.WithButton("Inventory", "inventory", ButtonStyle.Secondary, emote: new Emoji("🎒"));
+        container.WithActionRow(actions);
+        Global.AddAuthorFooter(container, dbUser);
 
-        ActionRowBuilder buttonRow = new();
-        FarmEngine.AddStandardButtons(ref buttonRow, except: "farm");
-        container.WithActionRow(buttonRow);
-
-        await Global.AddAuthorFooter(container, dbUser);
-
-        ComponentBuilderV2 comps = new();
-        comps.WithContainer(container);
-
-        await FarmEngine.SendResponseAsync(interaction, components: comps.Build(), flags: MessageFlags.ComponentsV2);
+        return new ComponentBuilderV2().WithContainer(container).Build();
     }
 
-    private static string CropEmoji(int cropType) =>
-        cropType switch
-        {
-            1 => "🍅",
-            2 => "🥕",
-            3 => "🥔",
-            _ => "🌾"
-        };
+    private static string DescribeCrop(Crop crop, int now)
+    {
+        string plot = $"Plot {crop.PlotId} - {FarmEngine.GetItemName(GetHarvest(crop.CropType))}";
+        if (crop.UnixGrowth < now) return $"{plot} - **Ready to harvest**";
+
+        string water = "";
+        if (crop.UnixNextWater < now) water = " - Needs water";
+        else if (crop.UnixNextWater < crop.UnixGrowth) water = $" - Water <t:{crop.UnixNextWater}:R>";
+        return $"{plot}{water} - Harvest <t:{crop.UnixGrowth}:R>";
+    }
 
     public static async Task PlantSeed(SocketInteraction interaction, IUser user)
     {
@@ -204,18 +177,7 @@ public static class Farm
 
         if (toolStatus <= 0)
         {
-            ContainerBuilder errorContainer = Global.MakeRosettesContainer(FarmEngine.ErrorColor);
-            errorContainer.WithTextDisplay($"🧰 {FarmEngine.GetItemName("farmtools")} broken");
-            errorContainer.WithTextDisplay($"Your {FarmEngine.GetItemName("farmtools")} are broken. Visit the shop for a new set.");
-
-            ActionRowBuilder errorButtons = new();
-            FarmEngine.AddStandardButtons(ref errorButtons);
-            errorContainer.WithActionRow(errorButtons);
-
-            ComponentBuilderV2 errorComps = new();
-            errorComps.WithContainer(errorContainer);
-
-            await FarmEngine.SendResponseAsync(interaction, components: errorComps.Build(), flags: MessageFlags.Ephemeral | MessageFlags.ComponentsV2);
+            await FarmEngine.SendError(interaction, "Your farm tools broke. Pick up a new set at the shop.", showShop: true);
             return;
         }
 
@@ -227,19 +189,7 @@ public static class Farm
 
         if (seeds <= 0)
         {
-            ContainerBuilder errorContainer = Global.MakeRosettesContainer(FarmEngine.ErrorColor);
-            errorContainer.WithTextDisplay("🌱 Out of seeds");
-            errorContainer.WithTextDisplay("You have no seed bags. Pick some up at the shop.");
-
-            ActionRowBuilder failRow = new();
-            failRow.WithButton(label: "Shop", customId: "shop", style: ButtonStyle.Primary, emote: new Emoji("🛒"));
-            failRow.WithButton(label: "Inventory", customId: "inventory", style: ButtonStyle.Secondary, emote: new Emoji("🎒"));
-            errorContainer.WithActionRow(failRow);
-
-            ComponentBuilderV2 failComps = new();
-            failComps.WithContainer(errorContainer);
-
-            await FarmEngine.SendResponseAsync(interaction, components: failComps.Build(), flags: MessageFlags.Ephemeral | MessageFlags.ComponentsV2);
+            await FarmEngine.SendError(interaction, "You’re out of seeds. Pick some up at the shop.", showShop: true);
             return;
         }
 
@@ -251,14 +201,7 @@ public static class Farm
 
         if (occupiedPlots.Count >= plots)
         {
-            ContainerBuilder errorContainer = Global.MakeRosettesContainer(FarmEngine.ErrorColor);
-            errorContainer.WithTextDisplay("🌿 No space to plant");
-            errorContainer.WithTextDisplay("All your plots are currently occupied.");
-
-            ComponentBuilderV2 errorComps = new();
-            errorComps.WithContainer(errorContainer);
-
-            await FarmEngine.SendResponseAsync(interaction, components: errorComps.Build(), flags: MessageFlags.Ephemeral | MessageFlags.ComponentsV2);
+            await FarmEngine.SendError(interaction, "No plots are available for planting.");
             return;
         }
 
@@ -314,42 +257,23 @@ public static class Farm
             bool success = await FarmRepository.ApplyPlantingResults(dbUser, plantedCrops, plantedCrops.Count, totalToolDamage);
             if (!success)
             {
-                ContainerBuilder errorContainer = Global.MakeRosettesContainer(FarmEngine.ErrorColor);
-                errorContainer.WithTextDisplay("Sorry, there was an error in this operation. Not planted.");
-
-                ComponentBuilderV2 errorComps = new();
-                errorComps.WithContainer(errorContainer);
-
-                await FarmEngine.SendResponseAsync(interaction, components: errorComps.Build(), flags: MessageFlags.Ephemeral | MessageFlags.ComponentsV2);
+                await FarmEngine.SendError(interaction, "Couldn’t save your planting. Please try again.");
                 return;
             }
         }
 
-        ContainerBuilder container = Global.MakeRosettesContainer(FarmEngine.FarmColor);
-        Global.AddTitle(container, "### 🌱 Planting seeds");
+        var container = Global.MakeRosettesContainer(Global.GreenAccent);
+        int now = Now();
+        container.WithTextDisplay(string.Join("\n", plantedCrops.Select(crop => DescribeCrop(crop, now))));
+        if (toolsBroken) container.WithTextDisplay("Your farm tools broke.");
+        if (ranOutSeeds) container.WithTextDisplay("You ran out of seeds before planting every plot.");
 
-        foreach (var plot in plantedCrops)
-        {
-            container.WithTextDisplay($"**🌱 Plot {plot.PlotId}**\nHarvest <t:{plot.UnixGrowth}:R>\nWater <t:{plot.UnixNextWater}:R>");
-        }
-
-        if (toolsBroken)
-        {
-            container.WithTextDisplay($"**🧰 {FarmEngine.GetItemName("farmtools")} destroyed**\nYour tools broke while planting. Pick up a new set at the shop.");
-        }
-
-        if (ranOutSeeds)
-        {
-            container.WithTextDisplay($"**🌱 Out of {FarmEngine.GetItemName("seedbag")}**\nSome plots were left unplanted. Restock at the shop.");
-        }
-
-        Global.AddFooter(container, $"{dbUser.AddExp(plantedCrops.Count * 5)}  •  🌱 {plantedCrops.Count} seed{(plantedCrops.Count == 1 ? "" : "s")} planted");
-
-        ActionRowBuilder buttonRow = new();
-        FarmEngine.AddStandardButtons(ref buttonRow, except: "farm");
-        container.WithActionRow(buttonRow);
-
-        await Global.AddAuthorFooter(container, dbUser);
+        int count = plantedCrops.Count;
+        Global.AddAuthorFooter(container, dbUser, $"{count} {Pluralize(count, "seed", "seeds")} planted - {dbUser.AddExp(count * 5)}");
+        ActionRowBuilder actions = new();
+        if (toolsBroken || ranOutSeeds) actions.WithButton("Shop", "shop", ButtonStyle.Primary, emote: new Emoji("🛒"));
+        actions.WithButton("Farm", "farm", ButtonStyle.Secondary, emote: new Emoji("🏡"));
+        container.WithActionRow(actions);
 
         ComponentBuilderV2 comps = new();
         comps.WithContainer(container);
@@ -362,7 +286,6 @@ public static class Farm
         User dbUser = await UserEngine.GetDbUser(user);
 
         int count = 0;
-        bool cropsToHarvest = false;
 
         int now = Now();
 
@@ -371,54 +294,26 @@ public static class Farm
         List<string> plotTexts = [];
         List<Crop> wateredCrops = [];
 
-        foreach (var crop in cropsToList.Where(crop => crop.UnixNextWater < now))
+        foreach (var crop in cropsToList.Where(crop => crop.UnixGrowth >= now && crop.UnixNextWater < now))
         {
             crop.UnixNextWater = now + WaterBaseSeconds + (WaterRandomChunkSeconds * Global.Randomize(WaterRandomChunks));
             crop.UnixGrowth -= GrowthWateringReductionSeconds;
 
             wateredCrops.Add(crop);
 
-            string text;
-            if (crop.UnixGrowth < now)
-            {
-                text = $"**💧 Plot {crop.PlotId}**\n**Ready to harvest.**";
-                cropsToHarvest = true;
-            }
-            else
-            {
-                text = $"**💧 Plot {crop.PlotId}**\nHarvest <t:{crop.UnixGrowth}:R>";
-                if (crop.UnixGrowth > crop.UnixNextWater)
-                    text += $"\nWater <t:{crop.UnixNextWater}:R>";
-            }
-            plotTexts.Add(text);
-
+            plotTexts.Add(DescribeCrop(crop, now));
             count++;
         }
 
         if (count == 0)
         {
-            ContainerBuilder errorContainer = Global.MakeRosettesContainer(FarmEngine.ErrorColor);
-            errorContainer.WithTextDisplay("💧 Nothing to water");
-            errorContainer.WithTextDisplay("None of your plots are thirsty right now.");
-
-            ComponentBuilderV2 errorComps = new();
-            errorComps.WithContainer(errorContainer);
-
-            await FarmEngine.SendResponseAsync(interaction, components: errorComps.Build(), flags: MessageFlags.Ephemeral | MessageFlags.ComponentsV2);
+            await FarmEngine.SendError(interaction, "None of your crops need water yet.");
             return;
         }
 
         if (!await FarmRepository.ApplyWateringResults(wateredCrops))
         {
-            ContainerBuilder errorContainer = Global.MakeRosettesContainer(FarmEngine.ErrorColor);
-            errorContainer.WithTextDisplay("Sorry, there was an error saving the watered crops. Please try again.");
-
-            ComponentBuilderV2 errorComps = new();
-            errorComps.WithContainer(errorContainer);
-
-            await FarmEngine.SendResponseAsync(interaction,
-                components: errorComps.Build(),
-                flags: MessageFlags.Ephemeral | MessageFlags.ComponentsV2);
+            await FarmEngine.SendError(interaction, "Couldn’t save the watering. Please try again.");
             return;
         }
 
@@ -428,31 +323,16 @@ public static class Farm
         if (foundPet > 0)
             expIncrease = (expIncrease * 5) / 2;
 
-        ContainerBuilder container = Global.MakeRosettesContainer(FarmEngine.WaterColor);
-        Global.AddTitle(container, "### 💧 Watering crops");
+        var container = Global.MakeRosettesContainer(Global.GreenAccent);
+        container.WithTextDisplay(string.Join("\n", plotTexts));
+        if (foundPet > 0) container.WithTextDisplay($"New pet - {PetEngine.PetNames(foundPet)}");
+        Global.AddAuthorFooter(container, dbUser, $"{count} {Pluralize(count, "plot", "plots")} watered - {dbUser.AddExp(expIncrease)}");
 
-        foreach (var text in plotTexts)
-            container.WithTextDisplay(text);
-
-        if (foundPet > 0)
-            container.WithTextDisplay($"**✨ You found a pet.**\nA friendly {PetEngine.PetNames(foundPet)} chased you about while you watered. It's been added to your pets.");
-
-        Global.AddFooter(container, $"{dbUser.AddExp(expIncrease)}  •  💧 {count} {Pluralize(count, "plot", "plots")} watered");
-
-        if (cropsToHarvest)
-        {
-            ActionRowBuilder harvestRow = new();
-            harvestRow.WithButton(label: "Harvest", customId: "crops_harvest", style: ButtonStyle.Success, emote: new Emoji("🌾"));
-            container.WithActionRow(harvestRow);
-        }
-
-        ActionRowBuilder buttonRow = new();
-        FarmEngine.AddStandardButtons(ref buttonRow, except: "farm");
-        if (foundPet > 0)
-            buttonRow.WithButton(label: "Pets", customId: "pets", style: ButtonStyle.Secondary, emote: new Emoji("🐾"));
-        container.WithActionRow(buttonRow);
-
-        await Global.AddAuthorFooter(container, dbUser);
+        ActionRowBuilder actions = new();
+        if (cropsToList.Any(crop => crop.UnixGrowth < now)) actions.WithButton("Harvest", "crops_harvest", ButtonStyle.Success, emote: new Emoji("🌾"));
+        if (foundPet > 0) actions.WithButton("Pets", "pets", ButtonStyle.Secondary, emote: new Emoji("🐾"));
+        actions.WithButton("Farm", "farm", ButtonStyle.Secondary, emote: new Emoji("🏡"));
+        container.WithActionRow(actions);
 
         ComponentBuilderV2 comps = new();
         comps.WithContainer(container);
@@ -467,18 +347,7 @@ public static class Farm
         var toolStatus = await FarmEngine.GetItem(dbUser, "farmtools");
         if (toolStatus <= 0)
         {
-            ContainerBuilder errorContainer = Global.MakeRosettesContainer(FarmEngine.ErrorColor);
-            errorContainer.WithTextDisplay($"🧰 {FarmEngine.GetItemName("farmtools")} broken");
-            errorContainer.WithTextDisplay($"Your {FarmEngine.GetItemName("farmtools")} are broken. Visit the shop for a new set.");
-
-            ActionRowBuilder brokenRow = new();
-            FarmEngine.AddStandardButtons(ref brokenRow);
-            errorContainer.WithActionRow(brokenRow);
-
-            ComponentBuilderV2 errorComps = new();
-            errorComps.WithContainer(errorContainer);
-
-            await FarmEngine.SendResponseAsync(interaction, components: errorComps.Build(), flags: MessageFlags.Ephemeral | MessageFlags.ComponentsV2);
+            await FarmEngine.SendError(interaction, "Your farm tools broke. Pick up a new set at the shop.", showShop: true);
             return;
         }
 
@@ -486,8 +355,8 @@ public static class Farm
 
         int count = 0;
         int expIncrease = 0;
-        bool plotsWereHarvested = false;
         int degradedPlotMask = 0;
+        bool canReplant = false;
 
         List<string> harvestTexts = [];
         Dictionary<string, int> rewards = [];
@@ -509,32 +378,22 @@ public static class Farm
             rewards[harvest] = rewards.GetValueOrDefault(harvest) + earnings;
             expIncrease += earnings;
 
-            string qualityLine = earnings == baseEarnings
-                ? $"{QualityStars(quality)} *{QualityLabel(quality)}*"
-                : $"{QualityStars(quality)} *{QualityLabel(quality)}* ({baseEarnings} → {earnings})";
-
-            harvestTexts.Add($"**{CropEmoji(crop.CropType)} Plot {crop.PlotId}**\n**+{earnings}** {FarmEngine.GetItemName(harvest)}\n{qualityLine}");
-
+            string qualityText = QualityLabel(quality);
+            if (earnings != baseEarnings) qualityText += $" ({baseEarnings} → {earnings})";
+            harvestTexts.Add($"Plot {crop.PlotId} - {FarmEngine.GetItemName(harvest)} × **{earnings}** - {qualityText}");
             count++;
-            plotsWereHarvested = true;
 
             if (totalPlots > 1 && Global.Chance(15))
             {
                 degradedPlotMask |= 1 << (crop.PlotId - 1);
-                harvestTexts.Add($"🥀 **Plot {crop.PlotId}** has withered and needs restoration.");
+                harvestTexts.Add($"Plot {crop.PlotId} withered. Restore it from your farm.");
             }
+            else canReplant = true;
         }
 
         if (count == 0)
         {
-            ContainerBuilder errorContainer = Global.MakeRosettesContainer(FarmEngine.ErrorColor);
-            errorContainer.WithTextDisplay("🌾 Nothing to harvest");
-            errorContainer.WithTextDisplay("None of your crops are ready yet.");
-
-            ComponentBuilderV2 errorComps = new();
-            errorComps.WithContainer(errorContainer);
-
-            await FarmEngine.SendResponseAsync(interaction, components: errorComps.Build(), flags: MessageFlags.Ephemeral | MessageFlags.ComponentsV2);
+            await FarmEngine.SendError(interaction, "None of your crops are ready to harvest yet.");
             return;
         }
 
@@ -544,13 +403,7 @@ public static class Farm
         bool harvestApplied = await FarmRepository.ApplyHarvestResults(dbUser, cropsToHarvest, rewards, damage, degradedPlotMask);
         if (!harvestApplied)
         {
-            ContainerBuilder errorContainer = Global.MakeRosettesContainer(FarmEngine.ErrorColor);
-            errorContainer.WithTextDisplay("Sorry, there was an error in this operation. Not harvested.");
-
-            ComponentBuilderV2 errorComps = new();
-            errorComps.WithContainer(errorContainer);
-
-            await FarmEngine.SendResponseAsync(interaction, components: errorComps.Build(), flags: MessageFlags.Ephemeral | MessageFlags.ComponentsV2);
+            await FarmEngine.SendError(interaction, "Couldn’t save your harvest. Please try again.");
             return;
         }
 
@@ -558,34 +411,18 @@ public static class Farm
         if (foundPet > 0)
             expIncrease = (expIncrease * 5) / 2;
 
-        ContainerBuilder container = Global.MakeRosettesContainer(FarmEngine.HarvestColor);
-        Global.AddTitle(container, "### 🌾 Harvesting crops");
+        var container = Global.MakeRosettesContainer(Global.GreenAccent);
+        container.WithTextDisplay(string.Join("\n", harvestTexts));
+        if (foundPet > 0) container.WithTextDisplay($"New pet - {PetEngine.PetNames(foundPet)}");
+        if (toolStatus <= 0) container.WithTextDisplay("Your farm tools broke.");
+        Global.AddAuthorFooter(container, dbUser, $"{count} {Pluralize(count, "plot", "plots")} harvested - {dbUser.AddExp(expIncrease)}");
 
-        foreach (var text in harvestTexts)
-            container.WithTextDisplay(text);
-
-        if (foundPet > 0)
-            container.WithTextDisplay($"**✨ You found a pet.**\nA friendly {PetEngine.PetNames(foundPet)} chased you about while you harvested. It's been added to your pets.");
-
-        if (toolStatus <= 0)
-            container.WithTextDisplay($"**🧰 {FarmEngine.GetItemName("farmtools")} destroyed**\nYour tools broke while harvesting. Pick up a new set at the shop.");
-
-        Global.AddFooter(container, $"{dbUser.AddExp(expIncrease)}  •  🌾 {count} {Pluralize(count, "plot", "plots")} harvested");
-
-        if (plotsWereHarvested)
-        {
-            ActionRowBuilder plantRow = new();
-            plantRow.WithButton(label: "Plant", customId: "crops_plant", style: ButtonStyle.Success, emote: new Emoji("🌱"));
-            container.WithActionRow(plantRow);
-        }
-
-        ActionRowBuilder buttonRow = new();
-        FarmEngine.AddStandardButtons(ref buttonRow, except: "farm");
-        if (foundPet > 0)
-            buttonRow.WithButton(label: "Pets", customId: "pets", style: ButtonStyle.Secondary, emote: new Emoji("🐾"));
-        container.WithActionRow(buttonRow);
-
-        await Global.AddAuthorFooter(container, dbUser);
+        ActionRowBuilder actions = new();
+        if (toolStatus <= 0) actions.WithButton("Shop", "shop", ButtonStyle.Primary, emote: new Emoji("🛒"));
+        else if (canReplant) actions.WithButton("Plant", "crops_plant", ButtonStyle.Success, emote: new Emoji("🌱"));
+        if (foundPet > 0) actions.WithButton("Pets", "pets", ButtonStyle.Secondary, emote: new Emoji("🐾"));
+        actions.WithButton("Farm", "farm", ButtonStyle.Secondary, emote: new Emoji("🏡"));
+        container.WithActionRow(actions);
 
         ComponentBuilderV2 comps = new();
         comps.WithContainer(container);
@@ -607,20 +444,16 @@ public static class Farm
         bool success = await FarmEngine.RestoreAllPlots(dbUser);
         if (!success)
         {
-            await FarmEngine.SendResponseAsync(interaction, $"You don't have 100 {FarmEngine.GetItemName("dabloons")} to repair your plots.", ephemeral: true);
+            await FarmEngine.SendResponseAsync(interaction, $"You don't have {FarmEngine.RestoreCost} dabloons to repair your plots.", ephemeral: true);
             return;
         }
 
-        ContainerBuilder container = Global.MakeRosettesContainer(FarmEngine.FarmColor);
-        Global.AddTitle(container, "### 🔧 Plots restored");
-        container.WithTextDisplay($"Restored **{degradedPlots.Count}** withered {Pluralize(degradedPlots.Count, "plot", "plots")}.");
-        Global.AddFooter(container, $"Cost: 100 {FarmEngine.GetItemName("dabloons")}");
-
-        ActionRowBuilder buttonRow = new();
-        FarmEngine.AddStandardButtons(ref buttonRow, except: "farm");
-        container.WithActionRow(buttonRow);
-
-        await Global.AddAuthorFooter(container, dbUser);
+        var container = Global.MakeRosettesContainer(Global.GreenAccent);
+        container.WithTextDisplay($"Restored {degradedPlots.Count} {Pluralize(degradedPlots.Count, "plot", "plots")} for {FarmEngine.RestoreCost} dabloons.");
+        Global.AddAuthorFooter(container, dbUser);
+        container.WithActionRow(new ActionRowBuilder()
+            .WithButton("Plant", "crops_plant", ButtonStyle.Success, emote: new Emoji("🌱"))
+            .WithButton("Farm", "farm", ButtonStyle.Secondary, emote: new Emoji("🏡")));
 
         ComponentBuilderV2 comps = new();
         comps.WithContainer(container);

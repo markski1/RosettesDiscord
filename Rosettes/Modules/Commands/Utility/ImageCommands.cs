@@ -87,17 +87,18 @@ public class ImageCommands : InteractionModuleBase<SocketInteractionContext>
 
         var dbUser = await UserEngine.GetDbUser(Context.User);
 
-        EmbedBuilder embed = await Global.MakeRosettesEmbed(dbUser);
+        EmbedBuilder embed = await Global.MakeRosettesEmbed(dbUser, Global.BlueAccent);
 
-        embed.Title = "SauceNAO Top Result";
+        embed.Title = "Top match on SauceNAO";
 
         bool found = false;
 
         if (responseObj.results is null)
         {
+            embed.Color = Global.ErrorColor;
             if (responseObj.header.short_remaining < 1)
             {
-                embed.Description = "We are currently rate-limited by SauceNAO. This usually fixes itself after a minute or two, so try again in a bit, or see the results directly on SauceNAO.";
+                embed.Description = "SauceNAO is rate-limiting requests. Try again in a minute or open the results directly.";
             }
             else
             {
@@ -125,7 +126,7 @@ public class ImageCommands : InteractionModuleBase<SocketInteractionContext>
                     embed.ThumbnailUrl = item.header.thumbnail;
                 }
 
-                embed.AddField("Similarity", $"{item.header.similarity} percent");
+                embed.AddField("Similarity", $"{item.header.similarity}%");
                 string sources = "";
                 if (item.data.ext_urls is not null)
                 {
@@ -150,7 +151,7 @@ public class ImageCommands : InteractionModuleBase<SocketInteractionContext>
 
         ComponentBuilder comps = new();
 
-        comps.WithButton("See results on SauceNAO", style: ButtonStyle.Link, url: $"https://saucenao.com/search.php?url={url}");
+        comps.WithButton("All results", style: ButtonStyle.Link, emote: new Emoji("🔍"), url: $"https://saucenao.com/search.php?url={url}");
 
         await FollowupAsync(embed: embed.Build(), components: comps.Build());
     }

@@ -39,77 +39,27 @@ public partial class FindCommands : InteractionModuleBase<SocketInteractionConte
 
         var dbUser = await UserEngine.GetDbUser(Context.User);
 
-        EmbedBuilder embed = await Global.MakeRosettesEmbed(dbUser);
+        EmbedBuilder embed = await Global.MakeRosettesEmbed(dbUser, Global.BlueAccent);
 
-        embed.Title = $"{getPokemon.Name} ({getPokemon.Id})";
-
-        string typesStr = "";
-
-        foreach (var type in getPokemon.Types)
-        {
-            if (getPokemon.Types.First() != type)
-            {
-                typesStr += ", ";
-            }
-            typesStr += type.Type.Name;
-        }
-
-        embed.Description = $"**Types:** {typesStr}";
-
+        embed.Title = $"{getPokemon.Name} - #{getPokemon.Id}";
+        embed.Description = string.Join(" - ", getPokemon.Types.Select(type => type.Type.Name));
         embed.ThumbnailUrl = getPokemon.Sprites.FrontDefault;
-
-        embed.AddField("Height", $"{getPokemon.Height * 10} centimeters", true);
-
+        embed.AddField("Height", $"{getPokemon.Height * 10} cm", true);
         embed.AddField("Weight", $"{getPokemon.Weight * 100 / 1000f} kg", true);
-
-        embed.AddField("Species", $"{getPokemon.Species.Name}", true);
-
-        string stats = "";
-
-        foreach (var stat in getPokemon.Stats)
-        {
-            stats += $"**{stat.Stat.Name}:** {stat.BaseStat}\n";
-        }
-
-        embed.AddField("Base stats", stats);
-
+        embed.AddField("Species", getPokemon.Species.Name, true);
+        embed.AddField("Base stats", string.Join(" - ", getPokemon.Stats.Select(stat => $"{stat.Stat.Name} {stat.BaseStat}")));
         if (getPokemon.BaseExperience is not null)
-            embed.AddField("Base experience", $"{getPokemon.BaseExperience}", true);
-
-        string forms = "";
-
-        foreach (var form in getPokemon.Forms)
-        {
-            forms += $"{form.Name}\n";
-        }
-
-        embed.AddField("Forms", forms, true);
-
-        string abilities = "";
-
-        foreach (var ability in getPokemon.Abilities)
-        {
-            abilities += $"{ability.Ability.Name}\n";
-        }
-
-        embed.AddField("Abilities", abilities, true);
-
+            embed.AddField("Base XP", getPokemon.BaseExperience, true);
+        embed.AddField("Forms", string.Join(", ", getPokemon.Forms.Select(form => form.Name)), true);
+        embed.AddField("Abilities", string.Join(", ", getPokemon.Abilities.Select(ability => ability.Ability.Name)), true);
         if (getPokemon.HeldItems.Count > 0)
-        {
-            string mayHold = "";
-            foreach (var item in getPokemon.HeldItems)
-            {
-                mayHold += $"{item.Item.Name}\n";
-            }
-            embed.AddField("May be holding these items", mayHold, true);
-        }
-
+            embed.AddField("Held items", string.Join(", ", getPokemon.HeldItems.Select(item => item.Item.Name)));
 
         EmbedFooterBuilder footer = new() { Text = "Data from PokeApi.co" };
 
         ComponentBuilder comps = new();
 
-        comps.WithButton("PokémonDB Pokedex", style: ButtonStyle.Link, url: $"https://pokemondb.net/pokedex/{getPokemon.Name}");
+        comps.WithButton("Pokémon Database", style: ButtonStyle.Link, emote: new Emoji("📖"), url: $"https://pokemondb.net/pokedex/{getPokemon.Name}");
 
         embed.Footer = footer;
 
@@ -168,9 +118,9 @@ public partial class FindCommands : InteractionModuleBase<SocketInteractionConte
             }
 
             var dbUser = await UserEngine.GetDbUser(Context.User);
-            EmbedBuilder embed = await Global.MakeRosettesEmbed(dbUser);
+            EmbedBuilder embed = await Global.MakeRosettesEmbed(dbUser, Global.BlueAccent);
 
-            embed.Title = $"Definition for: {query}";
+            embed.Title = $"Definition - {query}";
 
             if (parsedDefinitionList.Count > 0)
             {
@@ -178,9 +128,8 @@ public partial class FindCommands : InteractionModuleBase<SocketInteractionConte
 
                 embed.Description = definition.definition;
 
-                embed.AddField("Upvotes", $"{definition.thumbs_up}", inline: true);
-                embed.AddField("Downvotes", $"{definition.thumbs_down}", inline: true);
-                embed.AddField("Permalink", $"<{definition.permalink}>");
+                embed.WithFooter($"{definition.thumbs_up} upvotes - {definition.thumbs_down} downvotes");
+                embed.Url = definition.permalink;
             }
             else
             {
@@ -220,7 +169,7 @@ public partial class FindCommands : InteractionModuleBase<SocketInteractionConte
 
         var dbUser = await UserEngine.GetDbUser(Context.User);
 
-        EmbedBuilder embed = await Global.MakeRosettesEmbed(dbUser);
+        EmbedBuilder embed = await Global.MakeRosettesEmbed(dbUser, Global.BlueAccent);
 
         var result = results.Data.OrderBy(x => x.ScoredBy).Last();
 
@@ -228,30 +177,14 @@ public partial class FindCommands : InteractionModuleBase<SocketInteractionConte
 
         embed.ThumbnailUrl = result.Images.JPG.ImageUrl;
 
-        string themes = "";
-
-        foreach (var theme in result.Themes)
-        {
-            themes += $"{theme.Name}\n";
-        }
-
-        if (themes.Length > 0) embed.AddField("Themes", themes, true);
-
-        string genres = "";
-
-        foreach (var genre in result.Genres)
-        {
-            genres += $"{genre.Name}\n";
-        }
-
-        if (genres.Length > 0) embed.AddField("Genres", genres);
-
+        if (result.Genres.Any()) embed.AddField("Genres", string.Join(", ", result.Genres.Select(g => g.Name)), true);
+        if (result.Themes.Any()) embed.AddField("Themes", string.Join(", ", result.Themes.Select(t => t.Name)), true);
         embed.AddField("Status", result.Status, true);
 
         embed.AddField("Type", result.Type, true);
 
-        if (result.Aired.From is not null) embed.AddField("Aired since", result.Aired.From);
-        if (result.Aired.To is not null) embed.AddField("Until", result.Aired.To);
+        if (result.Aired.From is not null) embed.AddField("First aired", $"{result.Aired.From:MMM d, yyyy}", true);
+        if (result.Aired.To is not null) embed.AddField("Last aired", $"{result.Aired.To:MMM d, yyyy}", true);
 
         if (result.Episodes is not null) embed.AddField("Episodes", result.Episodes, true);
 
@@ -259,10 +192,10 @@ public partial class FindCommands : InteractionModuleBase<SocketInteractionConte
 
         ComponentBuilder comps = new();
 
-        comps.WithButton("MyAnimeList", style: ButtonStyle.Link, url: result.Url);
+        comps.WithButton("MyAnimeList", style: ButtonStyle.Link, emote: new Emoji("📚"), url: result.Url);
 
         if (result.Trailer?.Url != null)
-            comps.WithButton("Trailer", style: ButtonStyle.Link, url: result.Trailer.Url);
+            comps.WithButton("Trailer", style: ButtonStyle.Link, emote: new Emoji("🎬"), url: result.Trailer.Url);
 
         await RespondAsync(embed: embed.Build(), components: comps.Build());
     }
@@ -290,7 +223,7 @@ public partial class FindCommands : InteractionModuleBase<SocketInteractionConte
 
         var dbUser = await UserEngine.GetDbUser(Context.User);
 
-        EmbedBuilder embed = await Global.MakeRosettesEmbed(dbUser);
+        EmbedBuilder embed = await Global.MakeRosettesEmbed(dbUser, Global.BlueAccent);
 
         var result = results.Data.OrderBy(x => x.ScoredBy).Last();
 
@@ -298,36 +231,16 @@ public partial class FindCommands : InteractionModuleBase<SocketInteractionConte
 
         embed.ThumbnailUrl = result.Images.JPG.ImageUrl;
 
-        string genres = "";
-        foreach (var genre in result.Genres)
-        {
-            genres += $"{genre.Name}\n";
-        }
-        if (genres.Length > 0) embed.AddField("Genres", genres);
-
-        string themes = "";
-        foreach (var theme in result.Themes)
-        {
-            themes += $"{theme.Name}\n";
-        }
-        if (themes.Length > 0) embed.AddField("Themes", themes, true);
-
+        if (result.Genres.Any()) embed.AddField("Genres", string.Join(", ", result.Genres.Select(g => g.Name)), true);
+        if (result.Themes.Any()) embed.AddField("Themes", string.Join(", ", result.Themes.Select(t => t.Name)), true);
         embed.AddField("Status", result.Status, true);
 
-        string authors = "";
-
-        foreach (var author in result.Authors)
-        {
-            authors += $"{author.Name}\n";
-        }
-
-        embed.AddField("Author(s)", authors);
-
+        if (result.Authors.Any()) embed.AddField("Authors", string.Join(", ", result.Authors.Select(a => a.Name)), true);
         if (result.Chapters is not null) embed.AddField("Chapters", result.Chapters, true);
 
         ComponentBuilder comps = new();
 
-        comps.WithButton("MyAnimeList", style: ButtonStyle.Link, url: result.Url);
+        comps.WithButton("MyAnimeList", style: ButtonStyle.Link, emote: new Emoji("📚"), url: result.Url);
 
         await RespondAsync(embed: embed.Build(), components: comps.Build());
     }
@@ -358,6 +271,7 @@ public partial class FindCommands : InteractionModuleBase<SocketInteractionConte
 
                 EmbedBuilder embed = new()
                 {
+                    Color = Global.BlueAccent,
                     Author = author,
                     Title = use.Title,
                     Description = use.Snippet ?? "No snippet available."
@@ -368,7 +282,7 @@ public partial class FindCommands : InteractionModuleBase<SocketInteractionConte
 
                 ComponentBuilder comps = new();
 
-                comps.WithButton("View on Wikipedia", style: ButtonStyle.Link, url: use.Url.AbsoluteUri);
+                comps.WithButton("View on Wikipedia", style: ButtonStyle.Link, emote: new Emoji("📖"), url: use.Url.AbsoluteUri);
 
                 await RespondAsync(embed: embed.Build(), components: comps.Build());
             }
@@ -406,7 +320,7 @@ public partial class FindCommands : InteractionModuleBase<SocketInteractionConte
 
         var dbUser = await UserEngine.GetDbUser(Context.User);
 
-        EmbedBuilder embed = await Global.MakeRosettesEmbed(dbUser);
+        EmbedBuilder embed = await Global.MakeRosettesEmbed(dbUser, Global.BlueAccent);
 
         var result = results.Data.OrderBy(x => x.Favorites).Last();
 
@@ -414,13 +328,7 @@ public partial class FindCommands : InteractionModuleBase<SocketInteractionConte
 
         if (result.Nicknames.Count > 0)
         {
-            string nicknames = "";
-            foreach (var nickname in result.Nicknames)
-            {
-                if (result.Nicknames.First() != nickname) nicknames += "; ";
-                nicknames += nickname;
-            }
-            embed.Description = $"Nicknames: {nicknames}";
+            embed.Description = string.Join(" - ", result.Nicknames);
         }
 
         embed.ThumbnailUrl = result.Images.JPG.ImageUrl;
@@ -443,7 +351,7 @@ public partial class FindCommands : InteractionModuleBase<SocketInteractionConte
 
         ComponentBuilder comps = new();
 
-        comps.WithButton("MyAnimeList", style: ButtonStyle.Link, url: result.Url);
+        comps.WithButton("MyAnimeList", style: ButtonStyle.Link, emote: new Emoji("📚"), url: result.Url);
 
         await RespondAsync(embed: embed.Build(), components: comps.Build());
     }

@@ -52,7 +52,7 @@ public class FarmCommands : InteractionModuleBase<SocketInteractionContext>
         await FarmEngine.ShowShopFunc(Context.Interaction, Context.User);
     }
 
-    [SlashCommand("top", "Leaderbord by experience.")]
+    [SlashCommand("top", "Leaderboard by experience.")]
     public async Task FoodLeaderboard()
     {
         if (!await CanRunFarmCommand()) return;
@@ -67,22 +67,16 @@ public class FarmCommands : InteractionModuleBase<SocketInteractionContext>
 
         var topUsers = users.OrderByDescending(x => x.Exp).Take(10);
 
-        string topList = "Top 10 by experience: ```";
-        topList += "User                                 Level & Experience\n\n";
-
-        foreach (var anUser in topUsers)
+        List<string> rows = [];
+        foreach (var user in topUsers)
         {
-            if (anUser.Exp <= 0) continue;
-
-            var userName = await anUser.GetName();
-            var space = 32 - userName.Length;
-            userName += new string(' ', space);
-
-            topList += $"{userName}|   Level {anUser.GetLevel()}; {anUser.Exp}xp\n";
+            if (user.Exp <= 0) continue;
+            rows.Add($"{rows.Count + 1}. {Format.Sanitize(await user.GetName())} - Level {user.GetLevel()} - {user.Exp} XP");
         }
 
-        topList += "```";
-
-        await RespondAsync(topList);
+        var embed = await Global.MakeRosettesEmbed(accentColor: Global.GreenAccent);
+        embed.Title = "Farm leaderboard";
+        embed.Description = rows.Count > 0 ? string.Join("\n", rows) : "No one has earned XP yet.";
+        await RespondAsync(embed: embed.Build());
     }
 }

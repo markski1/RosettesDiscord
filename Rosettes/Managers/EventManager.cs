@@ -114,9 +114,7 @@ public static class EventManager
 
         if (dbGuild.LogChannel <= 0) return;
         
-        EmbedBuilder embed = await MakeEmbedForUser(user);
-        embed.Title = "User joined the server.";
-        embed.AddField("Bot:", $"{user.IsBot}");
+        EmbedBuilder embed = await MakeEmbedForUser(user, "joined");
 
         await dbGuild.SendLogMessage(embed);
 
@@ -128,25 +126,18 @@ public static class EventManager
 
         if (dbGuild.LogChannel <= 0) return;
         
-        EmbedBuilder embed = await MakeEmbedForUser(user);
-        embed.Title = "User left the server.";
+        EmbedBuilder embed = await MakeEmbedForUser(user, "left");
 
         await dbGuild.SendLogMessage(embed);
 
     }
 
-    private static async Task<EmbedBuilder> MakeEmbedForUser(IUser user)
+    private static async Task<EmbedBuilder> MakeEmbedForUser(IUser user, string action)
     {
-        EmbedBuilder embed = await Global.MakeRosettesEmbed();
-        embed.Description = $"[{user.Username}]";
-
-        if (user.GetAvatarUrl() != null)
-        {
-            embed.ImageUrl = user.GetAvatarUrl();
-        }
-
-        return embed;
-
+        var color = action == "joined" ? Global.GreenAccent : Global.GoldAccent;
+        var embed = await Global.MakeRosettesEmbed(accentColor: color);
+        string name = user.IsBot ? $"{user.Username} (bot)" : user.Username;
+        return embed.WithAuthor($"{name} {action} the server", user.GetDisplayAvatarUrl());
     }
 
     private static async Task OnReactionAdded(Cacheable<IUserMessage, ulong> message, Cacheable<IMessageChannel, ulong> channel, SocketReaction reaction)

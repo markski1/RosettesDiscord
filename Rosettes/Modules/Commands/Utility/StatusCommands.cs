@@ -1,9 +1,6 @@
 ﻿using Discord;
 using Discord.Interactions;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using Rosettes.Core;
-using Rosettes.Modules.Engine;
 using System.Net.NetworkInformation;
 
 namespace Rosettes.Modules.Commands.Utility;
@@ -24,30 +21,21 @@ public class StatusCommands : InteractionModuleBase<SocketInteractionContext>
             RequestUri = new Uri(url)
         };
 
-        EmbedBuilder embed = await Global.MakeRosettesEmbed();
-        embed.Title = "Checking website status";
+        EmbedBuilder embed = await Global.MakeRosettesEmbed(accentColor: Global.GreenAccent);
         embed.Description = $"Checking `{url}`";
         await RespondAsync(embed: embed.Build());
-
-        embed.Title = "Website status";
 
         // try to get a response off the url
         try
         {
             using var response = await Global.HttpClient.SendAsync(request);
-            if ((int)response.StatusCode >= 400)
-            {
-                embed.Description = $"{url} is offline or unavailable.";
-            }
-            else
-            {
-                embed.Description = $"{url} is reachable.";
-                embed.AddField("Status code", $"{response.StatusCode} ({(int)response.StatusCode})");
-            }
+            if ((int)response.StatusCode >= 400) embed.Color = Global.ErrorColor;
+            embed.Description = $"{url} - HTTP {(int)response.StatusCode} ({response.StatusCode})";
         }
         catch
         {
-            embed.Description = $"{url} is unreachable.";
+            embed.Color = Global.ErrorColor;
+            embed.Description = $"Couldn’t reach {url}.";
         }
 
         // report the error by updating the original response. if we don't have access to modify, send it as a follow-up.
@@ -66,22 +54,20 @@ public class StatusCommands : InteractionModuleBase<SocketInteractionContext>
     {
         Ping ping = new();
 
-        EmbedBuilder embed = await Global.MakeRosettesEmbed();
-
-        embed.Title = "Ping";
-
-        embed.Description = $"Pinging {address}";
+        EmbedBuilder embed = await Global.MakeRosettesEmbed(accentColor: Global.GreenAccent);
 
         try
         {
             var reply = ping.Send(address, 2500);
-            
-            embed.AddField("Status", reply.Status);
-            embed.AddField("Roundtrip latency", $"{reply.RoundtripTime}ms");
+            if (reply.Status != IPStatus.Success) embed.Color = Global.ErrorColor;
+            embed.Description = reply.Status == IPStatus.Success
+                ? $"{address} - {reply.RoundtripTime} ms round trip"
+                : $"{address} - {reply.Status}";
         }
         catch
         {
-            embed.AddField("Status", "FAIL.\nDestination did not respond to ping.");
+            embed.Color = Global.ErrorColor;
+            embed.Description = $"No ping response from {address}.";
         }
 
         await RespondAsync(embed: embed.Build());

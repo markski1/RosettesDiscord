@@ -21,16 +21,14 @@ public class MiscCommands : InteractionModuleBase<SocketInteractionContext>
             return;
         }
 
-        EmbedBuilder embed = await Global.MakeRosettesEmbed(dbUser);
-
-        embed.Title = "User information";
+        var embed = await Global.MakeRosettesEmbed();
+        embed.Title = guildUser.DisplayName;
         embed.ThumbnailUrl = guildUser.GetDisplayAvatarUrl(size: 1024);
-
-        embed.AddField("Level", $"Level {dbUser.GetLevel()} ({dbUser.Exp}xp)");
+        embed.Description = $"Level {dbUser.GetLevel()} - {dbUser.Exp} XP";
         embed.AddField("Joined Discord", $"<t:{guildUser.CreatedAt.ToUnixTimeSeconds()}:R>", true);
         if (guildUser.JoinedAt is { } guildJoin)
         {
-            embed.AddField("Joined Server", $"<t:{guildJoin.ToUnixTimeSeconds()}:R>", true);
+            embed.AddField("Joined server", $"<t:{guildJoin.ToUnixTimeSeconds()}:R>", true);
         }
 
         await RespondAsync(embed: embed.Build());
@@ -46,21 +44,14 @@ public class MiscCommands : InteractionModuleBase<SocketInteractionContext>
             return;
         }
         EmbedBuilder embed = await Global.MakeRosettesEmbed();
-        embed.Title = $"Information about guild {guild.Name}";
+        embed.Title = guild.Name;
         embed.ThumbnailUrl = guild.IconUrl;
 
-        embed.AddField("Creation date", guild.CreatedAt);
-        embed.AddField("Snowflake ID", guild.Id);
-        embed.AddField("Members", guild.MemberCount, true);
-        embed.AddField("Roles", guild.Roles.Count, true);
-        embed.AddField("Owner", guild.Owner.Username);
-        embed.AddField("Stickers", guild.Stickers.Count, true);
-        embed.AddField("Emoji", guild.Emotes.Count, true);
-        
-        if (guild.SplashUrl is not null)
-        {
-            embed.AddField("Splash image URL", $"<{guild.SplashUrl}>");
-        }
+        embed.Description = $"{guild.MemberCount:N0} members - {guild.Roles.Count} roles - {guild.Emotes.Count} emoji - {guild.Stickers.Count} stickers";
+        embed.AddField("Owner", guild.Owner.Username, true);
+        embed.AddField("Created", $"<t:{guild.CreatedAt.ToUnixTimeSeconds()}:D>", true);
+        if (guild.SplashUrl is not null) embed.Description += $"\n[View splash image]({guild.SplashUrl})";
+        embed.WithFooter($"Server ID {guild.Id}");
 
         await RespondAsync(embed: embed.Build());
     }
@@ -150,12 +141,10 @@ public class MiscCommands : InteractionModuleBase<SocketInteractionContext>
 
         if (success)
         {
-            EmbedBuilder embed = await Global.MakeRosettesEmbed(dbUser);
+            EmbedBuilder embed = await Global.MakeRosettesEmbed(dbUser, Global.GoldAccent);
 
-            embed.Title = "Reminder set.";
-            embed.Description = $"A reminder has been set. You will be tagged <t:{((DateTimeOffset)dueAt).ToUnixTimeSeconds()}:R>";
-
-            embed.AddField("Date and time of alert", $"{dueAt.ToUniversalTime()} (UTC)");
+            long timestamp = ((DateTimeOffset)dueAt).ToUnixTimeSeconds();
+            embed.Description = $"I’ll remind you <t:{timestamp}:R> - <t:{timestamp}:F>";
 
             await component.RespondAsync(embed: embed.Build());
         }

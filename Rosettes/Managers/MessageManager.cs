@@ -191,7 +191,7 @@ public static class MessageManager
 
         if (player is null) return;
 
-        EmbedBuilder embed = await Global.MakeRosettesEmbed();
+        EmbedBuilder embed = await Global.MakeRosettesEmbed(accentColor: Global.BlueAccent);
         embed.Author = new EmbedAuthorBuilder { Name = player.personaname, IconUrl = player.avatar };
         embed.Description = $"Steam ID: {steamId}";
 

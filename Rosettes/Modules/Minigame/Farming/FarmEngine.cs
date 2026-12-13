@@ -11,13 +11,7 @@ namespace Rosettes.Modules.Minigame.Farming;
 
 public static class FarmEngine
 {
-    // Embed color palette.
-    public static readonly Color FarmColor    = new(86, 184, 94);   // soft green
-    public static readonly Color WaterColor   = new(64, 156, 220);  // soft blue
-    public static readonly Color HarvestColor = Color.Gold;
-    public static readonly Color FishColor    = new(64, 156, 220);
-    public static readonly Color ShopColor    = Color.Gold;
-    public static readonly Color ErrorColor   = new(220, 80, 80);   // muted red
+    internal const int RestoreCost = 100;
     private static readonly HashSet<ulong> ActiveUsers = [];
     private static TaskCompletionSource? _drained;
 
@@ -73,32 +67,32 @@ public static class FarmEngine
         }
     }
 
-    // 5-slot durability bar, e.g. ▰▰▰▱▱ for 60.
-    public static string DurabilityBar(int percent)
+    internal static Task SendError(SocketInteraction interaction, string message, bool showShop = false)
     {
-        if (percent < 0) percent = 0;
-        if (percent > 100) percent = 100;
-        int filled = (int)Math.Round(percent / 20.0);
-        return new string('▰', filled) + new string('▱', 5 - filled);
+        var container = Global.MakeRosettesContainer(Global.ErrorColor);
+        container.WithTextDisplay(message);
+        if (showShop) container.WithActionRow(new ActionRowBuilder().WithButton("Shop", "shop", ButtonStyle.Secondary, emote: new Emoji("🛒")));
+        var components = new ComponentBuilderV2().WithContainer(container).Build();
+        return SendResponseAsync(interaction, components: components, flags: MessageFlags.Ephemeral | MessageFlags.ComponentsV2);
     }
 
     public static readonly Dictionary<string, (string fullName, bool can_give, bool can_pet_eat)> InventoryItems = new()
     {
         // db_name / (name / can_give / can_pet_eat)
-        { "fish",           ( "🐡 Common fish",     true,    true   ) },
-        { "uncommonfish",   ( "🐟 Uncommon fish",   true,    true   ) },
-        { "rarefish",       ( "🐠 Rare fish",       true,    true   ) },
-        { "shrimp",         ( "🦐 Shrimp",          true,    true   ) },
-        { "dabloons",       ( "🐾 Dabloons",        true,    false  ) },
-        { "garbage",        ( "🗑 Garbage",          true,    false  ) },
-        { "tomato",         ( "🍅 Tomato",          true,    false  ) },
-        { "carrot",         ( "🥕 Carrot",          true,    true   ) },
-        { "potato",         ( "🥔 Potato",          true,    false  ) },
-        { "seedbag",        ( "🌱 Seed bag",        true,    false  ) },
-        { "fishpole",       ( "🎣 Fishing pole",    false,   false  ) },
-        { "farmtools",      ( "🧰 Farming tools",   false,   false  ) },
-        { "plots",          ( "🌿 Plot of land",    false,   false  ) },
-        { "plots_degraded", ( "🥀 Withered plots",   false,   false  ) },
+        { "fish",           ( "🐡 Common fish",   true,    true   ) },
+        { "uncommonfish",   ( "🐟 Uncommon fish", true,    true   ) },
+        { "rarefish",       ( "🐠 Rare fish",     true,    true   ) },
+        { "shrimp",         ( "🦐 Shrimp",        true,    true   ) },
+        { "dabloons",       ( "dabloons",         true,    false  ) },
+        { "garbage",        ( "🗑 Garbage",       true,    false  ) },
+        { "tomato",         ( "🍅 Tomato",        true,    false  ) },
+        { "carrot",         ( "🥕 Carrot",        true,    true   ) },
+        { "potato",         ( "🥔 Potato",        true,    false  ) },
+        { "seedbag",        ( "Seed bag",         true,    false  ) },
+        { "fishpole",       ( "Fishing rod",      false,   false  ) },
+        { "farmtools",      ( "Farm tools",       false,   false  ) },
+        { "plots",          ( "Plot of land",     false,   false  ) },
+        { "plots_degraded", ( "Withered plots",   false,   false  ) },
     };
 
     private static readonly Dictionary<string, (int amount, int cost)> ItemSaleChart = new()
@@ -151,7 +145,7 @@ public static class FarmEngine
     {
         if (context.Guild is null)
         {
-            return "Farming/Fishing Commands do not work in direct messages.";
+            return "Farming and fishing are only available in servers.";
         }
         var dbGuild = await GuildEngine.GetDbGuild(context.Guild);
         if (!Global.CanSendMessage(context))
@@ -160,11 +154,11 @@ public static class FarmEngine
         }
         if (!dbGuild.AllowsFarm())
         {
-            return "This guild does not allow Farming/Fishing commands.";
+            return "Farming and fishing are disabled on this server.";
         }
         if (dbGuild.FarmChannel != 0 && dbGuild.FarmChannel != context.Channel.Id)
         {
-            return "Farming/Fishing commands are not allowed in this channel, please use the Game/Bot channel.";
+            return "Try this in the server’s farm channel.";
         }
         return null;
     }
@@ -172,15 +166,15 @@ public static class FarmEngine
     public static async Task<string?> GetFarmComponentError(SocketMessageComponent component)
     {
         if (component.User is not SocketGuildUser guildUser || component.Channel is not IGuildChannel guildChannel)
-            return "Farming/Fishing Commands do not work in direct messages.";
+            return "Farming and fishing are only available in servers.";
 
         var dbGuild = await GuildEngine.GetDbGuild(guildUser.Guild);
         if (!guildUser.Guild.CurrentUser.GetPermissions(guildChannel).SendMessages)
             return "I don't have access to this channel. Please let an admin know, or try using me in other channel.";
         if (!dbGuild.AllowsFarm())
-            return "This guild does not allow Farming/Fishing commands.";
+            return "Farming and fishing are disabled on this server.";
         if (dbGuild.FarmChannel != 0 && dbGuild.FarmChannel != component.Channel.Id)
-            return "Farming/Fishing commands are not allowed in this channel, please use the Game/Bot channel.";
+            return "Try this in the server’s farm channel.";
 
         return null;
     }
@@ -194,7 +188,7 @@ public static class FarmEngine
             ? []
             : raw.Split(':', StringSplitOptions.TrimEntries);
 
-        string text = "";
+        string text = "Couldn’t read that shop request. Please try again.";
 
         switch (component.Data.CustomId)
         {
@@ -242,7 +236,7 @@ public static class FarmEngine
                         }
                         if (await GetItem(dbUser, "fishpole") >= 30)
                         {
-                            text = $"Your current {GetItemName("fishpole")} is still in good shape.";
+                            text = "Your fishing rod is still in good shape.";
                             break;
                         }
                         text = await ItemBuy(dbUser, item, 1, totalCost, replaceItem: true, maximumCurrentValue: 30, inventoryAmount: 100);
@@ -255,7 +249,7 @@ public static class FarmEngine
                         }
                         if (await GetItem(dbUser, "farmtools") >= 30)
                         {
-                            text = $"Your current {GetItemName("farmtools")} are still in good shape.";
+                            text = "Your farm tools are still in good shape.";
                             break;
                         }
                         text = await ItemBuy(dbUser, item, 1, totalCost, replaceItem: true, maximumCurrentValue: 30, inventoryAmount: 100);
@@ -297,37 +291,14 @@ public static class FarmEngine
             }
         }
 
-        bool success = text.StartsWith("You have purchased") || text.StartsWith("You have sold");
-
-        ContainerBuilder container = Global.MakeRosettesContainer(success ? ShopColor : ErrorColor);
-        Global.AddTitle(container, success ? "### 🛒 Transaction complete" : "### 🛒 Shop");
-        container.WithTextDisplay(text);
-
-        ComponentBuilderV2 comps = new();
-        comps.WithContainer(container);
-
-        await SendResponseAsync(component, components: comps.Build(), flags: MessageFlags.Ephemeral | MessageFlags.ComponentsV2);
+        await SendResponseAsync(component, text, ephemeral: true);
 
         // reset the shop component options
         try
         {
             int dabloons = await GetItem(dbUser, "dabloons");
 
-            ContainerBuilder resetContainer = Global.MakeRosettesContainer(ShopColor);
-            Global.AddTitle(resetContainer, "### 🛒 Shop");
-            resetContainer.WithTextDisplay("Use the menus below to buy or sell items.");
-            Global.AddFooter(resetContainer, $"🐾 {dabloons} dabloons");
-            GetShopComponentsV2(resetContainer);
-            await Global.AddAuthorFooter(resetContainer, dbUser);
-
-            ComponentBuilderV2 resetComps = new();
-            resetComps.WithContainer(resetContainer);
-            await component.Message.ModifyAsync(x =>
-            {
-                x.Components = resetComps.Build();
-                x.Flags = MessageFlags.ComponentsV2;
-            });
-
+            await component.ModifyOriginalResponseAsync(message => message.Components = BuildShop(dabloons));
         }
         catch
         {
@@ -355,7 +326,7 @@ public static class FarmEngine
         if (!purchased)
             return "The purchase could not be completed because your inventory changed. Please try again.";
 
-        return $"You have purchased {amount} {GetItemName(boughtItem)} for {cost} {GetItemName("dabloons")}";
+        return $"Bought {GetItemName(boughtItem)} × {amount} for {cost} dabloons.";
     }
 
     private static async Task<string> ItemSell(User dbUser, string selling, int amount, int cost, bool everything)
@@ -380,14 +351,14 @@ public static class FarmEngine
             if (!sold)
                 return "The sale could not be completed because your inventory changed. Please try again.";
 
-            return $"You have sold {totalSold} {GetItemName(selling)} for {totalEarned} {GetItemName("dabloons")}";
+            return $"Sold {GetItemName(selling)} × {totalSold} for {totalEarned} dabloons.";
         }
 
         bool completed = await FarmRepository.TrySellInventoryItem(dbUser, selling, amount, cost);
         if (!completed)
             return "The sale could not be completed because your inventory changed. Please try again.";
 
-        return $"You have sold {amount} {GetItemName(selling)} for {cost} {GetItemName("dabloons")}";
+        return $"Sold {GetItemName(selling)} × {amount} for {cost} dabloons.";
 
     }
 
@@ -401,30 +372,17 @@ public static class FarmEngine
 
             if (item is "fishpole" or "farmtools")
             {
-                if (amount <= 0)
-                {
-                    list += $"{GetItemName(item)}\n`▱▱▱▱▱` *broken*\n";
-                }
-                else
-                {
-                    list += $"{GetItemName(item)}\n`{DurabilityBar(amount)}` {amount}%\n";
-                }
+                string status = amount <= 0 ? "broken" : $"{amount}%";
+                list += $"{GetItemName(item)} - {status}\n";
             }
             else if (amount != 0)
             {
-                list += $"{GetItemName(item)} × **{amount}**\n";
+                list += $"{GetItemName(item)} × {amount}\n";
             }
-        }
-
-        if (list == "")
-        {
-            list = "*Nothing.*";
         }
 
         return list;
     }
-
-    // main funcs
 
     public static async Task CatchFishFunc(SocketInteraction interaction, IUser user)
     {
@@ -434,35 +392,13 @@ public static class FarmEngine
 
         if (poleStatus <= 0)
         {
-            ContainerBuilder errorContainer = Global.MakeRosettesContainer(ErrorColor);
-            errorContainer.WithTextDisplay($"🎣 {GetItemName("fishpole")} broken");
-            errorContainer.WithTextDisplay($"Your {GetItemName("fishpole")} is broken. Pick up a new one at the shop.");
-
-            ActionRowBuilder errorRow = new();
-            AddStandardButtons(ref errorRow);
-            errorContainer.WithActionRow(errorRow);
-
-            ComponentBuilderV2 errorComps = new();
-            errorComps.WithContainer(errorContainer);
-
-            await SendResponseAsync(interaction, components: errorComps.Build(), flags: MessageFlags.Ephemeral | MessageFlags.ComponentsV2);
+            await SendError(interaction, "Your fishing rod broke. Buy a replacement at the shop.", showShop: true);
             return;
         }
 
         if (!dbUser.CanFish())
         {
-            ContainerBuilder errorContainer = Global.MakeRosettesContainer(ErrorColor);
-            errorContainer.WithTextDisplay("🎣 Can't fish yet");
-            errorContainer.WithTextDisplay($"You may fish again <t:{dbUser.GetFishTime()}:R>.");
-
-            ActionRowBuilder errorRow = new();
-            AddStandardButtons(ref errorRow);
-            errorContainer.WithActionRow(errorRow);
-
-            ComponentBuilderV2 errorComps = new();
-            errorComps.WithContainer(errorContainer);
-
-            await SendResponseAsync(interaction, components: errorComps.Build(), flags: MessageFlags.Ephemeral | MessageFlags.ComponentsV2);
+            await SendError(interaction, $"You can fish again <t:{dbUser.GetFishTime()}:R>.");
             return;
         }
 
@@ -500,15 +436,7 @@ public static class FarmEngine
 
         if (!await FarmRepository.ApplyFishingResults(dbUser, fishingCatch, damage))
         {
-            ContainerBuilder errorContainer = Global.MakeRosettesContainer(ErrorColor);
-            errorContainer.WithTextDisplay("Sorry, there was an error saving that fishing result. Please try again.");
-
-            ComponentBuilderV2 errorComps = new();
-            errorComps.WithContainer(errorContainer);
-
-            await SendResponseAsync(interaction,
-                components: errorComps.Build(),
-                flags: MessageFlags.Ephemeral | MessageFlags.ComponentsV2);
+            await SendError(interaction, "Couldn’t save your catch. Please try again.");
             return;
         }
 
@@ -519,26 +447,20 @@ public static class FarmEngine
         if (foundPet > 0)
             expIncrease = (expIncrease * 5) / 2;
 
-        ContainerBuilder container = Global.MakeRosettesContainer(FishColor);
-        Global.AddTitle(container, "### 🎣 Fishing!");
-        container.WithTextDisplay($"**You caught**\n{GetItemName(fishingCatch)}");
-        container.WithTextDisplay($"**Rod durability**\n{DurabilityBar(poleStatus)} {poleStatus}%");
+        var container = Global.MakeRosettesContainer(Global.BlueAccent);
+        container.WithTextDisplay($"You caught **{GetItemName(fishingCatch)}**!");
+        if (foundPet > 0) container.WithTextDisplay($"New pet - {PetEngine.PetNames(foundPet)}");
+        if (poleStatus <= 0) container.WithTextDisplay("Your rod broke. Pick up a new one at the shop.");
 
-        if (foundPet > 0)
-            container.WithTextDisplay($"**✨ You found a pet!**\nA friendly {PetEngine.PetNames(foundPet)} chased you about while you fished. It's been added to your pets.");
+        string xp = dbUser.AddExp(expIncrease);
+        Global.AddAuthorFooter(container, dbUser, poleStatus > 0 ? $"Rod durability {poleStatus}% - {xp}" : xp);
 
-        if (poleStatus <= 0)
-            container.WithTextDisplay($"**🎣 {GetItemName("fishpole")} destroyed**\nYour rod snapped. Pick up a new one at the shop.");
-
-        Global.AddFooter(container, $"{dbUser.AddExp(expIncrease)}");
-
-        ActionRowBuilder buttonRow = new();
-        AddStandardButtons(ref buttonRow, except: "fish");
-        if (foundPet > 0)
-            buttonRow.WithButton(label: "Pets", customId: "pets", style: ButtonStyle.Secondary, emote: new Emoji("🐾"));
-        container.WithActionRow(buttonRow);
-
-        await Global.AddAuthorFooter(container, dbUser);
+        ActionRowBuilder actions = new();
+        if (poleStatus <= 0) actions.WithButton("Shop", "shop", ButtonStyle.Primary, emote: new Emoji("🛒"));
+        actions.WithButton("Inventory", "inventory", ButtonStyle.Secondary, emote: new Emoji("🎒"));
+        if (foundPet > 0) actions.WithButton("Pets", "pets", ButtonStyle.Secondary, emote: new Emoji("🐾"));
+        else actions.WithButton("Farm", "farm", ButtonStyle.Secondary, emote: new Emoji("🏡"));
+        container.WithActionRow(actions);
 
         ComponentBuilderV2 comps = new();
         comps.WithContainer(container);
@@ -557,45 +479,18 @@ public static class FarmEngine
         int seeds = await GetItem(dbUser, "seedbag");
 
         ContainerBuilder container = Global.MakeRosettesContainer();
-        Global.AddTitle(container, "### 🎒 Inventory");
-
+        container.WithTextDisplay("### Inventory");
+        container.WithTextDisplay($"{dabloons} dabloons - {seeds} {(seeds == 1 ? "seed" : "seeds")} - {dbUser.Exp} XP");
         string tools = await ListItems(dbUser, ["fishpole", "farmtools"]);
-        if (!string.IsNullOrWhiteSpace(tools))
-            container.WithTextDisplay(tools.TrimEnd());
+        container.WithTextDisplay(tools.TrimEnd());
+        string items = await ListItems(dbUser, ["tomato", "carrot", "potato", "fish", "uncommonfish", "rarefish", "shrimp", "garbage"]);
+        if (items.Length > 0) container.WithTextDisplay(items.TrimEnd());
 
-        string harvest = await ListItems(dbUser, ["tomato", "carrot", "potato"]);
-        string catchItems = await ListItems(dbUser, ["fish", "uncommonfish", "rarefish", "shrimp"]);
-
-        if (!string.IsNullOrWhiteSpace(harvest) || !string.IsNullOrWhiteSpace(catchItems))
-        {
-            string items = "";
-            if (!string.IsNullOrWhiteSpace(harvest)) items += harvest;
-            if (!string.IsNullOrWhiteSpace(catchItems)) items += catchItems;
-            container.WithTextDisplay(items.TrimEnd());
-        }
-
-        string misc = await ListItems(dbUser, ["garbage"]);
-        if (!string.IsNullOrWhiteSpace(misc))
-            container.WithTextDisplay(misc.TrimEnd());
-
-        Global.AddFooter(container, $"🐾 {dabloons} dabloons  •  🌱 {seeds} seeds  •  ✨ {dbUser.Exp} exp");
-
-        ActionRowBuilder buttonRow = new();
-        AddStandardButtons(ref buttonRow, except: "inventory");
-        buttonRow.WithButton(label: "Pets", customId: "pets", style: ButtonStyle.Secondary, emote: new Emoji("🐾"));
-        container.WithActionRow(buttonRow);
-
-        Pet? pet = await PetEngine.GetUserPet(dbUser);
-
-        if (pet is not null)
-        {
-            ActionRowBuilder petRow = new();
-            petRow.WithButton(label: $"Pet {pet.GetName()}", customId: $"doPet_{dbUser.Id}", style: ButtonStyle.Primary);
-            petRow.WithButton(label: $"{pet.GetEmoji()} information", customId: "pet_view", style: ButtonStyle.Secondary);
-            container.WithActionRow(petRow);
-        }
-
-        await Global.AddAuthorFooter(container, dbUser);
+        container.WithActionRow(new ActionRowBuilder()
+            .WithButton("Shop", "shop", ButtonStyle.Secondary, emote: new Emoji("🛒"))
+            .WithButton("Farm", "farm", ButtonStyle.Secondary, emote: new Emoji("🏡"))
+            .WithButton("Pets", "pets", ButtonStyle.Secondary, emote: new Emoji("🐾")));
+        Global.AddAuthorFooter(container, dbUser);
 
         ComponentBuilderV2 comps = new();
         comps.WithContainer(container);
@@ -610,133 +505,41 @@ public static class FarmEngine
 
         int dabloons = await GetItem(dbUser, "dabloons");
 
-        ContainerBuilder container = Global.MakeRosettesContainer(ShopColor);
-        Global.AddTitle(container, "### 🛒 Shop");
-        container.WithTextDisplay("Use the menus below to buy or sell items.");
-
-        Global.AddFooter(container, $"🐾 {dabloons} dabloons");
-
-        GetShopComponentsV2(container);
-
-        await Global.AddAuthorFooter(container, dbUser);
-
-        ComponentBuilderV2 comps = new();
-        comps.WithContainer(container);
-
-        await SendResponseAsync(interaction, components: comps.Build(), flags: MessageFlags.Ephemeral | MessageFlags.ComponentsV2);
+        await SendResponseAsync(interaction, components: BuildShop(dabloons), flags: MessageFlags.Ephemeral | MessageFlags.ComponentsV2);
     }
 
-    private static void GetShopComponentsV2(ContainerBuilder container, bool empty = false)
+    private static MessageComponent BuildShop(int dabloons)
     {
+        var container = Global.MakeRosettesContainer(Global.GoldAccent);
+        container.WithTextDisplay($"### Shop - {dabloons} dabloons");
+
         SelectMenuBuilder buyMenu = new()
         {
-            Placeholder = "Buy...",
+            Placeholder = "Buy an item",
             CustomId = "buy",
             MinValues = 1,
             MaxValues = 1
         };
-        if (!empty)
+        foreach (int count in new[] { 1, 5, 10 })
+            buyMenu.AddOption($"Seed bag × {count}", $"seedbag:{count}", $"{ItemBuyChart["seedbag"] * count} dabloons");
+        foreach (string item in new[] { "fishpole", "farmtools", "plots" })
+            buyMenu.AddOption(GetItemName(item), $"{item}:1", $"{ItemBuyChart[item]} dabloons");
+
+        SelectMenuBuilder sellMenu = new() { Placeholder = "Sell a batch", CustomId = "sell" };
+        SelectMenuBuilder sellAllMenu = new() { Placeholder = "Sell all of one item", CustomId = "sell_e" };
+        foreach (var (item, price) in ItemSaleChart)
         {
-            buyMenu.AddOption(
-                label: $"1 {GetItemName("seedbag")}", value: "seedbag:1",
-                description: $"{ItemBuyChart["seedbag"]} {GetItemName("dabloons")}");
-            buyMenu.AddOption(
-                label: $"5 {GetItemName("seedbag")}", value: "seedbag:5",
-                description: $"{ItemBuyChart["seedbag"] * 5} {GetItemName("dabloons")}");
-            buyMenu.AddOption(
-                label: $"10 {GetItemName("seedbag")}", value: "seedbag:10",
-                description: $"{ItemBuyChart["seedbag"] * 10} {GetItemName("dabloons")}");
-            buyMenu.AddOption(
-                label: $"1 {GetItemName("fishpole")}", value: "fishpole:1",
-                description: $"{ItemBuyChart["fishpole"]} {GetItemName("dabloons")}");
-            buyMenu.AddOption(
-                label: $"1 {GetItemName("farmtools")}", value: "farmtools:1",
-                description: $"{ItemBuyChart["farmtools"]} {GetItemName("dabloons")}");
-            buyMenu.AddOption(
-                label: $"1 {GetItemName("plots")}", value: "plots:1",
-                description: $"{ItemBuyChart["plots"]} {GetItemName("dabloons")}");
+            sellMenu.AddOption($"{GetItemName(item)} × {price.amount}", item, $"{price.cost} dabloons");
+            sellAllMenu.AddOption(GetItemName(item), item, $"{price.cost} dabloons per {price.amount}");
         }
-        else
-        {
-            buyMenu.AddOption(label: "Please wait...", value: "NULL");
-        }
-        buyMenu.MaxValues = 1;
 
-        SelectMenuBuilder sellMenu = new()
-        {
-            Placeholder = "Sell...",
-            CustomId = "sell",
-            MinValues = 1,
-            MaxValues = 1
-        };
-        if (!empty)
-        {
-            foreach (var item in ItemSaleChart.Keys)
-            {
-                sellMenu.AddOption(
-                    label: $"{ItemSaleChart[item].amount} {GetItemName(item)}",
-                    description: $"{ItemSaleChart[item].cost} {GetItemName("dabloons")}",
-                    value: item
-                );
-            }
-        }
-        else
-        {
-            sellMenu.AddOption(label: "Please wait...", value: "NULL");
-        }
-        sellMenu.MaxValues = 1;
-
-        SelectMenuBuilder sellAllMenu = new()
-        {
-            Placeholder = "Sell everything of...",
-            CustomId = "sell_e",
-            MinValues = 1,
-            MaxValues = 1
-        };
-        if (!empty)
-        {
-            foreach (var item in ItemSaleChart.Keys)
-            {
-                sellAllMenu.AddOption(
-                    label: GetItemName(item),
-                    description: $"{ItemSaleChart[item].cost} {GetItemName("dabloons")} per every {ItemSaleChart[item].amount}",
-                    value: item
-                );
-            }
-        }
-        else
-        {
-            sellAllMenu.AddOption(label: "Please wait...", value: "NULL");
-        }
-        sellAllMenu.MaxValues = 1;
-
-        ActionRowBuilder buyRow = new();
-        buyRow.WithSelectMenu(buyMenu);
-        container.WithActionRow(buyRow);
-
-        ActionRowBuilder sellRow = new();
-        sellRow.WithSelectMenu(sellMenu);
-        container.WithActionRow(sellRow);
-
-        ActionRowBuilder sellAllRow = new();
-        sellAllRow.WithSelectMenu(sellAllMenu);
-        container.WithActionRow(sellAllRow);
-
-        ActionRowBuilder buttonRow = new();
-        AddStandardButtons(ref buttonRow, except: "shop");
-        container.WithActionRow(buttonRow);
-    }
-
-    public static void AddStandardButtons(ref ActionRowBuilder buttonRow, string? except = null)
-    {
-        if (except != "fish")
-            buttonRow.WithButton(label: "Fish", customId: "fish", style: ButtonStyle.Primary, emote: new Emoji("🎣"));
-        if (except != "farm")
-            buttonRow.WithButton(label: "Farm", customId: "farm", style: ButtonStyle.Primary, emote: new Emoji("🌾"));
-        if (except != "shop")
-            buttonRow.WithButton(label: "Shop", customId: "shop", style: ButtonStyle.Secondary, emote: new Emoji("🛒"));
-        if (except != "inventory")
-            buttonRow.WithButton(label: "Inventory", customId: "inventory", style: ButtonStyle.Secondary, emote: new Emoji("🎒"));
+        container.WithActionRow(new ActionRowBuilder().WithSelectMenu(buyMenu));
+        container.WithActionRow(new ActionRowBuilder().WithSelectMenu(sellMenu));
+        container.WithActionRow(new ActionRowBuilder().WithSelectMenu(sellAllMenu));
+        container.WithActionRow(new ActionRowBuilder()
+            .WithButton("Inventory", "inventory", ButtonStyle.Secondary, emote: new Emoji("🎒"))
+            .WithButton("Farm", "farm", ButtonStyle.Secondary, emote: new Emoji("🏡")));
+        return new ComponentBuilderV2().WithContainer(container).Build();
     }
 
     public static async Task<List<int>> GetDegradedPlots(User dbUser)
@@ -768,6 +571,6 @@ public static class FarmEngine
     }
 
     public static Task<bool> RestoreAllPlots(User dbUser) =>
-        FarmRepository.TryRestorePlots(dbUser, 100);
+        FarmRepository.TryRestorePlots(dbUser, RestoreCost);
 
 }

@@ -151,10 +151,9 @@ public class Alarm
                 if (!_missedWhileOffline)
                 {
                     var user = UserEngine.GetCachedDbUserById(UserId);
-                    EmbedBuilder embed = await Global.MakeRosettesEmbed(user.IsValid() ? user : null);
-                    embed.Title = "Hey!";
-                    embed.Description = $"Reminder for {discordRef.Mention}.";
-                    if (Message.Length > 0) embed.AddField("Message", Message);
+                    EmbedBuilder embed = await Global.MakeRosettesEmbed(user.IsValid() ? user : null, Global.GoldAccent);
+                    embed.Title = "Reminder";
+                    if (Message.Length > 0) embed.Description = Message;
                     await Channel.SendMessageAsync(discordRef.Mention, embed: embed.Build());
                 }
                 else

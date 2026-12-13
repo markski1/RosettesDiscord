@@ -19,17 +19,16 @@ public static class AuthEngine
 {
     public static async Task<bool> RequestApplicationAuth(ApplicationAuth application, User user)
     {
-        EmbedBuilder embed = await Global.MakeRosettesEmbed();
-        embed.Title = "Authorization Request";
-        embed.Description = "An application is requesting you authorize an action. " +
-                            "Please read carefully. Ignore or deny this request if you don't know what it is.";
-        
+        EmbedBuilder embed = await Global.MakeRosettesEmbed(accentColor: Global.GoldAccent);
+        embed.Title = "Authorization request";
+        embed.Description = "Only authorize this request if you recognize the application and started the request.";
+
         embed.AddField("Application", application.Name);
 
         ComponentBuilder comps = new ComponentBuilder();
         
-        comps.WithButton("Accept", $"auth_accept:{application.Id}", ButtonStyle.Success);
-        comps.WithButton("Deny", $"auth_deny:{application.Id}", ButtonStyle.Danger);
+        comps.WithButton("Accept", $"auth_accept:{application.Id}", ButtonStyle.Primary, emote: new Emoji("✔️"));
+        comps.WithButton("Deny", $"auth_deny:{application.Id}", ButtonStyle.Secondary, emote: new Emoji("✖️"));
 
         var userRef = await UserEngine.GetUserReferenceById(user.Id);
         if (userRef is null) return false;
@@ -49,12 +48,9 @@ public static class AuthEngine
     public static async Task<bool> SendApplicationNotification(string applicationName, string message, User user)
     {
         EmbedBuilder embed = await Global.MakeRosettesEmbed();
-        embed.Title = "Application Message";
-        embed.Description = "An application has issued you the following notification.";
-        
-        embed.AddField("Application", applicationName);
-        embed.AddField("Message", message);
-        
+        embed.Title = $"Message from {applicationName}";
+        embed.Description = message;
+
         var userRef = await UserEngine.GetUserReferenceById(user.Id);
         if (userRef is null) return false;
         
@@ -96,20 +92,19 @@ public static class AuthEngine
             
             if (success)
             {
+                embed.Color = Global.GreenAccent;
                 embed.Title = "Request authorized";
-                embed.Description = "You have authorized this application's request. You may now return to the application and follow instructions.";
+                embed.Description = "You can return to the application.";
             }
             else
             {
-                embed.Title = "Unable to authorize.";
-                embed.Description = "You have chosen to authorized this application's request, however, an internal error has ocurred.\n" +
-                                    "Please try again in a while, and sorry for the inconvenience.";
+                embed.Color = Global.ErrorColor;
+                embed.Description = "Couldn’t authorize the request. Please try again later.";
             }
         }
         else // Anything else means denied.
         {
-            embed.Title = "Request denied.";
-            embed.Description = "You have denied this application's request. No further action is required.";
+            embed.Description = "Request denied. No further action is needed.";
         }
         
         await component.RespondAsync(embed: embed.Build());

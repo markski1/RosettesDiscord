@@ -123,70 +123,67 @@ public static class PetEngine
 
         await interaction.DeferAsync();
 
-        string petString = "", petString2 = "";
+        var pets = BuildPetList(dbUser, GetAllUserPets(dbUser));
+        await interaction.FollowupAsync(components: pets, allowedMentions: AllowedMentions.None, flags: MessageFlags.ComponentsV2);
+    }
 
-        List<Pet> ownedPets = GetAllUserPets(dbUser);
+    private static MessageComponent BuildPetList(User dbUser, List<Pet> ownedPets)
+    {
+        var container = Global.MakeRosettesContainer(Global.RoseAccent);
+        container.WithTextDisplay("### Your pets");
 
-        bool toggle = true;
-        foreach (Pet aPet in ownedPets)
+        if (ownedPets.Count == 0)
         {
-            if (toggle)
-                petString += $"{aPet.GetName()}\n";
-            else
-                petString2 += $"{aPet.GetName()}\n";
+            container.WithTextDisplay("Try fishing or tending your crops to find your first pet.");
+        }
+        else
+        {
+            var names = ownedPets.Select(pet =>
+            {
+                string name = Format.Sanitize(pet.GetName());
+                return pet.Index == dbUser.MainPet ? $"**{name}** (equipped)" : name;
+            });
+            container.WithTextDisplay(string.Join(" - ", names));
 
-            toggle = !toggle;
+            int page = 0;
+            foreach (var group in ownedPets.Chunk(24))
+            {
+                var menu = new SelectMenuBuilder()
+                    .WithCustomId($"defaultPet_{dbUser.Id}_{page}")
+                    .WithPlaceholder(page == 0 ? "Choose a pet" : "More pets");
+                if (page == 0) menu.AddOption("Unequip pet", "0");
+                foreach (var pet in group) menu.AddOption(pet.GetName(), pet.Index.ToString());
+                container.WithActionRow(new ActionRowBuilder().WithSelectMenu(menu));
+                page++;
+            }
         }
 
-        if (petString == "")
+        ActionRowBuilder actions = new();
+        var equipped = ownedPets.Find(pet => pet.Index == dbUser.MainPet);
+        if (equipped is not null)
         {
-            petString = "None. You can randomly find pets during activities such as fishing.";
+            actions.WithButton("Pet", $"doPet_id_{equipped.Id}", ButtonStyle.Primary, emote: new Emoji("🤚"));
+            actions.WithButton("View my pet", "pet_view", ButtonStyle.Secondary, emote: new Emoji("🔎"));
         }
+        actions.WithButton("Inventory", "inventory", ButtonStyle.Secondary, emote: new Emoji("🎒"));
+        container.WithActionRow(actions);
+        Global.AddAuthorFooter(container, dbUser);
 
-        ContainerBuilder container = Global.MakeRosettesContainer();
-        Global.AddTitle(container, "### Pets");
-        container.WithTextDisplay($"**Pets in ownership:**\n{petString}");
+        return new ComponentBuilderV2().WithContainer(container).Build();
+    }
 
-        if (petString2 != "")
-            container.WithTextDisplay($"**=====**\n{petString2}");
-
-        SelectMenuBuilder petMenu = new()
+    private static Pet? GetPetById(int id)
+    {
+        lock (PetCacheLock)
         {
-            Placeholder = "Set equipped pet",
-            CustomId = "defaultPet"
-        };
-        petMenu.AddOption(label: "None", value: "0");
-        foreach (Pet aPet in ownedPets)
-        {
-            petMenu.AddOption(label: aPet.GetName(), value: $"{aPet.Index}");
+            return _petCache.Find(pet => pet.Id == id);
         }
+    }
 
-        petMenu.MaxValues = 1;
-
-        ActionRowBuilder menuRow = new();
-        menuRow.WithSelectMenu(petMenu);
-        container.WithActionRow(menuRow);
-
-        ActionRowBuilder buttonRow = new();
-        FarmEngine.AddStandardButtons(ref buttonRow, "fish");
-        container.WithActionRow(buttonRow);
-
-        Pet? pet = await GetUserPet(dbUser);
-
-        if (pet is not null)
-        {
-            ActionRowBuilder petRow = new();
-            petRow.WithButton(label: $"Pet {pet.GetName()}", customId: $"doPet_{dbUser.Id}", style: ButtonStyle.Primary);
-            petRow.WithButton(label: $"{pet.GetEmoji()} information", customId: "pet_view", style: ButtonStyle.Secondary);
-            container.WithActionRow(petRow);
-        }
-
-        await Global.AddAuthorFooter(container, dbUser);
-
-        ComponentBuilderV2 comps = new();
-        comps.WithContainer(container);
-
-        await interaction.FollowupAsync(components: comps.Build(), flags: MessageFlags.ComponentsV2);
+    private static string PetReward(int happiness)
+    {
+        if (happiness == 0) return "Happiness full - +1 XP";
+        return $"+{happiness} happiness - +1 XP";
     }
 
     public static async Task PetAPet(SocketMessageComponent component)
@@ -194,10 +191,10 @@ public static class PetEngine
         User dbUser = await UserEngine.GetDbUser(component.User);
 
         string action = component.Data.CustomId;
-        ulong id = ulong.Parse(action[6..]);
-
-        User receiverUser = UserEngine.GetCachedDbUserById(id);
-        Pet? receivingPet = await GetUserPet(receiverUser);
+        // Older buttons only identify the owner.
+        Pet? receivingPet = action.StartsWith("doPet_id_")
+            ? GetPetById(int.Parse(action[9..]))
+            : await GetUserPet(UserEngine.GetCachedDbUserById(ulong.Parse(action[6..])));
 
         if (receivingPet is null)
         {
@@ -212,52 +209,35 @@ public static class PetEngine
             return;
         }
 
-        int? happinessGained = receivingPet.DoPet();
-
-        if (happinessGained is null)
-        {
-            await component.RespondAsync("Sorry, animals can only be pet once every 30 seconds.", ephemeral: true);
-            return;
-        }
-
-        var receiverGuildUser = userGuildRef.Guild.GetUser(id);
+        var receiverGuildUser = userGuildRef.Guild.GetUser(receivingPet.OwnerId);
         if (receiverGuildUser is null)
         {
             await component.RespondAsync("Sorry, that pet's owner is no longer available in this guild.", ephemeral: true);
             return;
         }
 
-        string description;
-        if (receiverUser != dbUser)
-            description = $"{userGuildRef.Mention} has pet {receiverGuildUser.Mention}'s pet {receivingPet.GetName()}.";
-        else
-            description = $"{userGuildRef.Mention} has pet their own {receivingPet.GetName()}.";
+        int? happinessGained = receivingPet.DoPet();
 
-        ContainerBuilder container = Global.MakeRosettesContainer();
-        Global.AddTitle(container, "### *pets!\\*");
-        container.WithTextDisplay(description);
-        Global.AddFooter(container, $"Pet has gained {happinessGained} happiness.");
+        if (happinessGained is null)
+        {
+            await component.RespondAsync("Pets need 30 seconds between pets.", ephemeral: true);
+            return;
+        }
 
-        ActionRowBuilder buttonRow = new();
-        FarmEngine.AddStandardButtons(ref buttonRow, "shop");
+        var container = Global.MakeRosettesContainer(Global.RoseAccent);
+        string owner = dbUser.Id == receivingPet.OwnerId ? "" : $"{receiverGuildUser.Mention}’s ";
+        container.WithTextDisplay($"{userGuildRef.Mention} petted {owner}**{Format.Sanitize(receivingPet.GetName())}**.");
+        Global.AddFooter(container, PetReward(happinessGained.Value));
 
-        Pet? ownPet = await GetUserPet(dbUser);
-
-        ActionRowBuilder petRow = new();
-        if (ownPet is not null)
-            petRow.WithButton(label: $"Pet {userGuildRef.DisplayName}'s {ownPet.GetName()}", customId: $"doPet_{dbUser.Id}", style: ButtonStyle.Secondary);
-        if (dbUser != receiverUser)
-            petRow.WithButton(label: $"Pet {receiverGuildUser.DisplayName}'s {receivingPet.GetName()}", customId: $"doPet_{receiverUser.Id}", style: ButtonStyle.Secondary);
-
-        container.WithActionRow(buttonRow);
-        container.WithActionRow(petRow);
-
-        await Global.AddAuthorFooter(container, dbUser);
+        ActionRowBuilder actions = new();
+        if (dbUser.MainPet > 0) actions.WithButton("View my pet", "pet_view", ButtonStyle.Secondary, emote: new Emoji("🔎"));
+        else actions.WithButton("My pets", "pets", ButtonStyle.Secondary, emote: new Emoji("🐾"));
+        container.WithActionRow(actions);
 
         ComponentBuilderV2 comps = new();
         comps.WithContainer(container);
 
-        await component.RespondAsync(components: comps.Build(), flags: MessageFlags.ComponentsV2);
+        await component.RespondAsync(components: comps.Build(), allowedMentions: AllowedMentions.None, flags: MessageFlags.ComponentsV2);
     }
 
     public static async Task<int> RollForPet(User dbUser)
@@ -284,109 +264,73 @@ public static class PetEngine
     {
         var dbUser = await UserEngine.GetDbUser(component.User);
 
+        string action = component.Data.CustomId;
+        if (!action.StartsWith($"defaultPet_{dbUser.Id}_"))
+        {
+            await component.RespondAsync("Use /pet list to choose your pet.", ephemeral: true);
+            return;
+        }
+
         int petRequested = int.Parse(component.Data.Values.Last());
-
-        ContainerBuilder container = Global.MakeRosettesContainer();
-        Global.AddTitle(container, "### Pet settings");
-
-        if (petRequested < 1 || petRequested > PetChart.Count)
+        var pets = GetAllUserPets(dbUser);
+        if (petRequested != 0 && !pets.Any(pet => pet.Index == petRequested))
         {
-            dbUser.SetPet(0);
-            container.WithTextDisplay("Pet unequipped.");
-            container.WithTextDisplay("You no longer have a pet equipped.");
-        }
-        else if (HasPet(dbUser, petRequested))
-        {
-            dbUser.SetPet(petRequested);
-            container.WithTextDisplay("Pet equipped.");
-            container.WithTextDisplay($"Your equipped pet is now your {PetNames(petRequested)}");
-        }
-        else
-        {
-            container.WithTextDisplay("Pet not equipped.");
-            container.WithTextDisplay($"You do not have a {PetNames(petRequested)}");
+            await component.RespondAsync("You don’t own that pet.", ephemeral: true);
+            return;
         }
 
-        await Global.AddAuthorFooter(container, dbUser);
-
-        ComponentBuilderV2 comps = new();
-        comps.WithContainer(container);
-
-        await component.RespondAsync(components: comps.Build(), flags: MessageFlags.Ephemeral | MessageFlags.ComponentsV2);
+        dbUser.SetPet(petRequested);
+        await component.UpdateAsync(message =>
+        {
+            message.Components = BuildPetList(dbUser, pets);
+            message.AllowedMentions = AllowedMentions.None;
+        });
     }
 
     public static async Task FeedAPet(SocketMessageComponent component)
     {
+        await component.DeferAsync();
         var dbUser = await UserEngine.GetDbUser(component.User);
 
         string foodItem = component.Data.Values.Last();
-
         int petId = int.Parse(component.Data.CustomId[8..]);
-
-        Pet? pet;
-
-        lock (PetCacheLock)
-        {
-            pet = _petCache.Find(x => x.Id == petId);
-        }
+        Pet? pet = GetPetById(petId);
 
         if (pet is null)
         {
-            await component.RespondAsync("Sorry, there was an error finding that pet.", ephemeral: true);
+            await component.FollowupAsync("Sorry, there was an error finding that pet.", ephemeral: true);
             return;
         }
 
-        Pet.FeedStatus feedStatus = pet.CanFeed(foodItem);
-        if (feedStatus is not Pet.FeedStatus.Allowed)
+        var feedResult = await pet.TryFeed(dbUser, foodItem);
+        switch (feedResult.Status)
         {
-            switch (feedStatus)
-            {
-                case Pet.FeedStatus.InvalidFood:
-                    await component.RespondAsync("Pets may only be fed fish of any type, shrimps or carrots", ephemeral: true);
-                    break;
-                case Pet.FeedStatus.Cooldown:
-                    await component.RespondAsync("Pets may only be fed once in a 5 minute window.", ephemeral: true);
-                    break;
-            }
-
-            return;
+            case Pet.FeedStatus.InvalidFood:
+                await component.FollowupAsync("Pets eat fish, shrimp or carrots.", ephemeral: true);
+                return;
+            case Pet.FeedStatus.Cooldown:
+                await component.FollowupAsync("Pets can eat once every 5 minutes.", ephemeral: true);
+                return;
+            case Pet.FeedStatus.InventoryError:
+                await component.FollowupAsync(
+                    $"You don't have any {FarmEngine.GetItemName(foodItem)}, or your inventory could not be updated.",
+                    ephemeral: true);
+                return;
         }
 
-        if (!await FarmRepository.TryConsumeInventoryItem(dbUser, foodItem, 1))
-        {
-            await component.RespondAsync(
-                $"You don't have any {FarmEngine.GetItemName(foodItem)}, or your inventory could not be updated.",
-                ephemeral: true);
-            return;
-        }
+        ContainerBuilder container = Global.MakeRosettesContainer(Global.RoseAccent);
+        container.WithTextDisplay($"**{Format.Sanitize(pet.GetName())}** ate {FarmEngine.GetItemName(foodItem)}.");
+        Global.AddFooter(container, PetReward(feedResult.HappinessGained));
 
-        var feedResult = pet.DoFeed(foodItem);
-        if (feedResult.Status is not Pet.FeedStatus.Allowed)
-        {
-            await component.RespondAsync("The pet's feeding state changed. Please try again.", ephemeral: true);
-            return;
-        }
-
-        ContainerBuilder container = Global.MakeRosettesContainer();
-        Global.AddTitle(container, $"### {pet.GetName()} has been fed.");
-        container.WithTextDisplay($"Pet has eaten {FarmEngine.GetItemName(foodItem)}. Yum!");
-        Global.AddFooter(container, $"Pet has gained {feedResult.HappinessGained} happiness.");
-
-        ActionRowBuilder buttonRow = new();
-        FarmEngine.AddStandardButtons(ref buttonRow, "shop");
-        container.WithActionRow(buttonRow);
-
-        ActionRowBuilder petRow = new();
-        petRow.WithButton(label: $"Pet {pet.GetName()}", customId: $"doPet_{dbUser.Id}", style: ButtonStyle.Primary);
-        petRow.WithButton(label: "All pets", customId: "pets", style: ButtonStyle.Secondary);
-        container.WithActionRow(petRow);
-
-        await Global.AddAuthorFooter(container, dbUser);
+        ActionRowBuilder actions = new();
+        actions.WithButton("Pet", $"doPet_id_{pet.Id}", ButtonStyle.Secondary, emote: new Emoji("🤚"));
+        actions.WithButton("My pets", "pets", ButtonStyle.Secondary, emote: new Emoji("🐾"));
+        container.WithActionRow(actions);
 
         ComponentBuilderV2 comps = new();
         comps.WithContainer(container);
 
-        await component.RespondAsync(components: comps.Build(), flags: MessageFlags.ComponentsV2);
+        await component.FollowupAsync(components: comps.Build(), allowedMentions: AllowedMentions.None, flags: MessageFlags.ComponentsV2);
     }
 
     private static bool HasPet(User dbUser, int id)
@@ -407,58 +351,49 @@ public static class PetEngine
             return;
         }
 
-        ContainerBuilder container = Global.MakeRosettesContainer();
-        Global.AddTitle(container, $"**{pet.GetEmoji()} {pet.GetBareName()}**");
-
-        container.WithTextDisplay(
-            $"**Type:** {PetNames(pet.Index)}\n" +
-            $"**Times pet:** {pet.GetTimesPet()}  |  **Happiness:** {pet.GetHappiness()}%\n" +
-            $"**Found:** <t:{pet.GetFoundDate()}:R>  |  **Experience:** {pet.GetExp()}xp"
-        );
+        ContainerBuilder container = Global.MakeRosettesContainer(Global.RoseAccent);
+        string species = pet.GetBareName() != "[not named]" && PetChart.TryGetValue(pet.Index, out var type)
+            ? $" - {type.fullName}" : "";
+        container.WithTextDisplay($"### {Format.Sanitize(pet.GetName())}{species}");
+        container.WithTextDisplay($"Happiness {pet.GetHappiness()}% - {pet.GetExp()} XP - Times petted {pet.GetTimesPet()}");
+        Global.AddFooter(container, $"Found <t:{pet.GetFoundDate()}:R> - {Format.Sanitize(dbUser.NameCache)}");
 
         SelectMenuBuilder feedMenu = new()
         {
-            Placeholder = $"Feed {pet.GetName()}...",
+            Placeholder = "Choose food",
             CustomId = $"petFeed_{pet.Id}",
             MinValues = 1,
             MaxValues = 1
         };
 
-        feedMenu.AddOption(label: FarmEngine.GetItemName("fish"), value: "fish");
-        feedMenu.AddOption(label: FarmEngine.GetItemName("uncommonfish"), value: "uncommonfish");
-        feedMenu.AddOption(label: FarmEngine.GetItemName("shrimp"), value: "shrimp");
-        feedMenu.AddOption(label: FarmEngine.GetItemName("carrot"), value: "carrot");
-        feedMenu.MaxValues = 1;
+        foreach (var (item, data) in FarmEngine.InventoryItems)
+        {
+            if (data.can_pet_eat) feedMenu.AddOption(data.fullName, item);
+        }
 
         ActionRowBuilder menuRow = new();
         menuRow.WithSelectMenu(feedMenu);
         container.WithActionRow(menuRow);
 
         ActionRowBuilder petRow = new();
-        petRow.WithButton(label: $"Pet {pet.GetName()}", customId: $"doPet_{dbUser.Id}", style: ButtonStyle.Primary);
-        petRow.WithButton(label: "Change name", customId: "pet_namechange", style: ButtonStyle.Secondary);
-        petRow.WithButton(label: "All pets", customId: "pets", style: ButtonStyle.Secondary);
+        petRow.WithButton(label: "Pet", customId: $"doPet_id_{pet.Id}", style: ButtonStyle.Primary, emote: new Emoji("🤚"));
+        petRow.WithButton(label: "Rename", customId: $"pet_namechange_{pet.Id}", style: ButtonStyle.Secondary, emote: new Emoji("✏️"));
+        petRow.WithButton(label: "All pets", customId: "pets", style: ButtonStyle.Secondary, emote: new Emoji("🐾"));
         container.WithActionRow(petRow);
-
-        ActionRowBuilder buttonRow = new();
-        FarmEngine.AddStandardButtons(ref buttonRow);
-        container.WithActionRow(buttonRow);
-
-        await Global.AddAuthorFooter(container, dbUser);
 
         ComponentBuilderV2 comps = new();
         comps.WithContainer(container);
 
-        await interaction.RespondAsync(components: comps.Build(), flags: MessageFlags.ComponentsV2);
+        await interaction.RespondAsync(components: comps.Build(), allowedMentions: AllowedMentions.None, flags: MessageFlags.ComponentsV2);
     }
 
     public static async Task BeginNameChange(SocketMessageComponent component)
     {
         var dbUser = await UserEngine.GetDbUser(component.User);
         Pet? pet = await GetUserPet(dbUser);
-        if (pet is null)
+        if (pet is null || component.Data.CustomId != $"pet_namechange_{pet.Id}")
         {
-            await component.RespondAsync("You don't have a pet equipped.", ephemeral: true);
+            await component.RespondAsync("Open your equipped pet to rename it.", ephemeral: true);
             return;
         }
 
@@ -478,8 +413,8 @@ public static class PetEngine
         nameLabel.WithComponent(nameInput);
 
         ModalBuilder modal = new();
-        modal.WithTitle($"{pet.GetEmoji()} {pet.GetName()}");
-        modal.WithCustomId("petNamechange");
+        modal.WithTitle($"Rename {pet.GetName()}");
+        modal.WithCustomId($"petNamechange_{pet.Id}");
         modal.AddLabel(nameLabel);
 
         await component.RespondWithModalAsync(modal.Build());
@@ -489,9 +424,9 @@ public static class PetEngine
     {
         var dbUser = await UserEngine.GetDbUser(modal.User);
         Pet? pet = await GetUserPet(dbUser);
-        if (pet is null)
+        if (pet is null || modal.Data.CustomId != $"petNamechange_{pet.Id}")
         {
-            await modal.RespondAsync("You don't have a pet equipped.", ephemeral: true);
+            await modal.RespondAsync("Open your equipped pet to rename it.", ephemeral: true);
             return;
         }
 
@@ -507,22 +442,15 @@ public static class PetEngine
             return;
         }
 
-        ContainerBuilder container = Global.MakeRosettesContainer();
-        Global.AddTitle(container, "**Name changed!**");
-        container.WithTextDisplay($"You have changed your pet's name to {pet.GetName()}");
-        Global.AddFooter(container, $"Cost: {RenameCost} {FarmEngine.GetItemName("dabloons")}");
-
-        ActionRowBuilder buttonRow = new();
-        buttonRow.WithButton(label: $"Pet {pet.GetName()}", customId: $"doPet_{dbUser.Id}", style: ButtonStyle.Primary);
-        buttonRow.WithButton(label: "View pet", customId: "pet_view", style: ButtonStyle.Secondary);
-        container.WithActionRow(buttonRow);
-
-        await Global.AddAuthorFooter(container, dbUser);
+        ContainerBuilder container = Global.MakeRosettesContainer(Global.RoseAccent);
+        container.WithTextDisplay($"Your pet is now **{Format.Sanitize(pet.GetName())}**.");
+        Global.AddFooter(container, $"Spent {RenameCost} dabloons");
+        container.WithActionRow(new ActionRowBuilder().WithButton("View pet", "pet_view", ButtonStyle.Secondary, emote: new Emoji("🔎")));
 
         ComponentBuilderV2 comps = new();
         comps.WithContainer(container);
 
-        await modal.RespondAsync(components: comps.Build(), flags: MessageFlags.ComponentsV2);
+        await modal.RespondAsync(components: comps.Build(), allowedMentions: AllowedMentions.None, flags: MessageFlags.ComponentsV2);
     }
 
     public static async Task SyncWithDatabase()

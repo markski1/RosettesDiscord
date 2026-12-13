@@ -117,8 +117,6 @@ public class InteractionManager(DiscordSocketClient client, InteractionService c
         {
             string action = component.Data.CustomId;
 
-            if (action.Contains("null_")) return;
-
             // settings stuff
             if (action.Contains("toggle_"))
             {
@@ -127,7 +125,7 @@ public class InteractionManager(DiscordSocketClient client, InteractionService c
             }
 
             // pet stuff
-            if (action.Contains("doPet_"))
+            if (action.StartsWith("doPet_"))
             {
                 await FarmEngine.RunUserActionAsync(component, () => PetEngine.PetAPet(component));
                 return;
@@ -197,6 +195,7 @@ public class InteractionManager(DiscordSocketClient client, InteractionService c
                     await PetEngine.ViewPet(component, component.User);
                     break;
                 case "pet_namechange":
+                case var rename when rename.StartsWith("pet_namechange_"):
                     await PetEngine.BeginNameChange(component);
                     break;
 
@@ -229,6 +228,7 @@ public class InteractionManager(DiscordSocketClient client, InteractionService c
                     return;
                 }
                 case "petNamechange":
+                case var rename when rename.StartsWith("petNamechange_"):
                 {
                     await FarmEngine.RunUserActionAsync(
                         modal,
@@ -271,13 +271,12 @@ public class InteractionManager(DiscordSocketClient client, InteractionService c
                     await FarmEngine.RunUserActionAsync(component, () => FarmEngine.ShopAction(component));
                     break;
                 case "defaultPet":
+                case var menu when menu.StartsWith("defaultPet_"):
                     await FarmEngine.RunUserActionAsync(component, () => PetEngine.SetDefaultPet(component));
                     break;
-            }
-
-            if (component.Data.CustomId.Contains("petFeed_"))
-            {
-                await FarmEngine.RunUserActionAsync(component, () => PetEngine.FeedAPet(component));
+                case var feed when feed.StartsWith("petFeed_"):
+                    await FarmEngine.RunUserActionAsync(component, () => PetEngine.FeedAPet(component));
+                    break;
             }
         }, defer: component.Data.CustomId is "buy" or "sell" or "sell_e");
     }
