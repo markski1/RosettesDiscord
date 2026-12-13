@@ -5,6 +5,7 @@ Verifies the route renders both branches (bot reachable vs unreachable)
 correctly, including the new dropdowns, fallback inputs, and the
 'bot_reachable' banner.
 """
+import json
 import os
 import re
 import unittest
@@ -118,6 +119,29 @@ class SettingsRouteTests(unittest.TestCase):
         self.assertNotIn(">#lobby</option>", body)
         # @everyone excluded from role select.
         self.assertNotIn('<option value="1">@everyone</option>', body)
+
+    def test_autorole_validation_before_bot_request(self):
+        with self.client.session_transaction() as session:
+            session["_csrf_token"] = "test"
+
+        def submit(roles):
+            return self.client.post("/action/1/create-autoroles", data={
+                "csrf_token": "test", "name": "Games", "RoleListJson": json.dumps(roles),
+            })
+
+        role = {"roleId": "123", "roleEmoji": "🎲"}
+        with patch("utils.miscfuncs.get_server_data", return_value=_server_row()), \
+                patch("routes.action.create_autorole_group", return_value=(5, None)) as create:
+            for roles in (1, role, "abc", [None], [role] * 21, [dict(role, roleEmoji=" ")],
+                          [dict(role, roleEmoji="x" * 11)]):
+                with self.subTest(roles=roles):
+                    self.assertEqual(submit(roles).status_code, 400)
+            for invalid_id in (None, True, 0, -1, "²", "1" * 100, 2**64):
+                with self.subTest(role_id=invalid_id):
+                    self.assertEqual(submit([dict(role, roleId=invalid_id)]).status_code, 400)
+            create.assert_not_called()
+            self.assertEqual(submit([role]).status_code, 200)
+            create.assert_called_once_with(1, "Games", [{"roleId": 123, "emote": "🎲"}])
 
     def test_settings_index_parsing(self):
         # settings string "1101011111":

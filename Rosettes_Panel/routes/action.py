@@ -79,21 +79,28 @@ def post_new_autoroles(server_id):
 
     try:
         role_list = json.loads(request.form.get('RoleListJson') or "[]")
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return jsonify(ok=False, message="Invalid role data."), 400
+
+    if not isinstance(role_list, list) or len(role_list) > 20:
+        return jsonify(ok=False, message="Provide a list of up to 20 roles."), 400
 
     if not role_list:
         return jsonify(ok=False, message="Add at least one role before creating."), 400
 
     entries = []
     for role in role_list:
-        role_id_raw = role.get('roleId', '')
-        if not str(role_id_raw).isnumeric():
-            return jsonify(ok=False, message="Invalid parameters. [Role ID must be an integer.]"), 400
-        emote = role.get('roleEmoji', '')
-        if not isinstance(emote, str) or not emote:
-            return jsonify(ok=False, message="Invalid parameters. [Emoji is required.]"), 400
-        entries.append({"emote": emote, "roleId": int(role_id_raw)})
+        if not isinstance(role, dict):
+            return jsonify(ok=False, message="Invalid role data."), 400
+
+        role_id = str(role.get("roleId", ""))
+        if not (role_id.isascii() and role_id.isdecimal() and len(role_id) <= 20 and 0 < int(role_id) < 2**64):
+            return jsonify(ok=False, message="Invalid role ID."), 400
+
+        emote = role.get("roleEmoji")
+        if not isinstance(emote, str) or not emote.strip() or len(emote) > 10:
+            return jsonify(ok=False, message="Invalid emoji."), 400
+        entries.append({"emote": emote, "roleId": int(role_id)})
 
     try:
         group_id, _ = create_autorole_group(server_id, role_name, entries)
