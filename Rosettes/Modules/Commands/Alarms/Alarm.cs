@@ -23,11 +23,11 @@ public static class AlarmManager
         foreach (var alarm in loaded) alarm.Start();
     }
 
-    public static async Task<bool> CreateAlarm(DateTime dateTime, User user, ISocketMessageChannel channel, string message)
+    public static async Task<bool> CreateAlarm(DateTime dateTime, ulong userId, ISocketMessageChannel channel, string message)
     {
         try
         {
-            Alarm newAlarm = new(dateTime, user, channel, message);
+            Alarm newAlarm = new(dateTime, userId, channel, message);
             int? alarmId = await AlarmRepository.InsertAlarm(newAlarm);
             if (alarmId is null)
             {
@@ -66,7 +66,7 @@ public static class AlarmManager
     {
         lock (AlarmsLock)
         {
-            return _activeAlarms.Where(item => item.User.Id == user.Id).ToList();
+            return _activeAlarms.Where(item => item.UserId == user.Id).ToList();
         }
     }
 }
@@ -78,18 +78,18 @@ public class Alarm
     public int Id;
     public string Message;
     public readonly DateTime DateTime;
-    public readonly User User;
+    public readonly ulong UserId;
     public readonly System.Timers.Timer Timer;
-    public ISocketMessageChannel? Channel;
+    public IMessageChannel? Channel;
 
     private readonly bool _missedWhileOffline;
     private bool _delivered;
 
     // constructor used by /reminder
-    public Alarm(DateTime dateTime, User user, ISocketMessageChannel channel, string message)
+    public Alarm(DateTime dateTime, ulong userId, ISocketMessageChannel channel, string message)
     {
         DateTime = dateTime;
-        User = user;
+        UserId = userId;
 
         Timer = new();
         Timer.Elapsed += AlarmRing;
@@ -105,7 +105,7 @@ public class Alarm
     public Alarm(uint id, DateTime dateTime, ulong user, ulong channel, string message)
     {
         DateTime = dateTime;
-        User = UserEngine.GetCachedDbUserById(user);
+        UserId = user;
         Id = (int)id;
         Message = message;
 
@@ -137,20 +137,21 @@ public class Alarm
 
             if (!_delivered)
             {
-                IUser? discordRef = await User.GetDiscordReference();
+                IUser? discordRef = await UserEngine.GetUserReferenceById(UserId);
                 if (discordRef is null)
-                    throw new InvalidOperationException($"Could not find reminder user {User.Id}.");
+                    throw new InvalidOperationException($"Could not find reminder user {UserId}.");
 
                 if (Channel is null)
                 {
-                    Channel = await discordRef.CreateDMChannelAsync() as ISocketMessageChannel;
+                    Channel = await discordRef.CreateDMChannelAsync();
                     if (Channel is null)
                         throw new InvalidOperationException($"Could not open a channel for reminder {Id}.");
                 }
 
                 if (!_missedWhileOffline)
                 {
-                    EmbedBuilder embed = await Global.MakeRosettesEmbed(User);
+                    var user = UserEngine.GetCachedDbUserById(UserId);
+                    EmbedBuilder embed = await Global.MakeRosettesEmbed(user.IsValid() ? user : null);
                     embed.Title = "Hey!";
                     embed.Description = $"Reminder for {discordRef.Mention}.";
                     if (Message.Length > 0) embed.AddField("Message", Message);

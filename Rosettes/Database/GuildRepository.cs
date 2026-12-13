@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Text;
 using Dapper;
 using Discord.WebSocket;
@@ -9,22 +8,14 @@ namespace Rosettes.Database;
 
 public class GuildRepository
 {
-    private static readonly ConcurrentDictionary<ulong, SemaphoreSlim> RoleSyncLocks = []; 
+    private static readonly StripedLocks RoleSyncLocks = new();
     public static async Task<IEnumerable<Guild>> GetAllGuildsAsync()
     {
         using var db = DatabasePool.GetConnection();
 
         const string sql = "SELECT id, namecache, members, settings, ownerid, defaultrole, logchan, rpgchan FROM guilds";
 
-        try
-        {
-            return await db.QueryAsync<Guild>(sql, new { });
-        }
-        catch (Exception ex)
-        {
-            Global.GenerateErrorMessage("sql-getallguilds", $"sqlException code {ex.Message}");
-            return new List<Guild>();
-        }
+        return await db.QueryAsync<Guild>(sql);
     }
 
     public static async Task<bool> CheckGuildExists(ulong guildId)
@@ -140,7 +131,7 @@ public class GuildRepository
         var discordGuild = guild.GetDiscordSocketReference();
         if (discordGuild is null) return false;
 
-        var roleSyncLock = RoleSyncLocks.GetOrAdd(guild.Id, _ => new SemaphoreSlim(1, 1));
+        var roleSyncLock = RoleSyncLocks[guild.Id];
         await roleSyncLock.WaitAsync();
         try
         {
@@ -199,7 +190,7 @@ public class GuildRepository
             return;
         }
 
-        var roleSyncLock = RoleSyncLocks.GetOrAdd(role.Guild.Id, _ => new SemaphoreSlim(1, 1));
+        var roleSyncLock = RoleSyncLocks[role.Guild.Id];
         await roleSyncLock.WaitAsync();
         try
         {
@@ -229,7 +220,7 @@ public class GuildRepository
 
     public static async Task DeleteGuildRole(SocketRole role)
     {
-        var roleSyncLock = RoleSyncLocks.GetOrAdd(role.Guild.Id, _ => new SemaphoreSlim(1, 1));
+        var roleSyncLock = RoleSyncLocks[role.Guild.Id];
         await roleSyncLock.WaitAsync();
         try
         {

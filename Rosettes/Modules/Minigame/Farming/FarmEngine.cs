@@ -1,6 +1,5 @@
 ﻿using Discord;
 using Discord.Interactions;
-using System.Collections.Concurrent;
 using Discord.WebSocket;
 using Rosettes.Core;
 using Rosettes.Database;
@@ -19,7 +18,18 @@ public static class FarmEngine
     public static readonly Color FishColor    = new(64, 156, 220);
     public static readonly Color ShopColor    = Color.Gold;
     public static readonly Color ErrorColor   = new(220, 80, 80);   // muted red
-    private static readonly ConcurrentDictionary<ulong, SemaphoreSlim> UserActionLocks = new();
+    private static readonly HashSet<ulong> ActiveUsers = [];
+    private static TaskCompletionSource? _drained;
+
+    internal static Task DrainActionsAsync()
+    {
+        lock (ActiveUsers)
+        {
+            _drained ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (ActiveUsers.Count == 0) _drained.TrySetResult();
+            return _drained.Task;
+        }
+    }
 
     public static async Task SendResponseAsync(
         IDiscordInteraction interaction,
@@ -36,8 +46,14 @@ public static class FarmEngine
 
     public static async Task RunUserActionAsync(IDiscordInteraction interaction, Func<Task> action)
     {
-        var actionLock = UserActionLocks.GetOrAdd(interaction.User.Id, static _ => new SemaphoreSlim(1, 1));
-        if (!await actionLock.WaitAsync(0))
+        ulong userId = interaction.User.Id;
+        bool acquired;
+        lock (ActiveUsers)
+        {
+            if (_drained is not null) return;
+            acquired = ActiveUsers.Add(userId);
+        }
+        if (!acquired)
         {
             await SendResponseAsync(interaction, "You already have a minigame action in progress.", ephemeral: true);
             return;
@@ -49,7 +65,11 @@ public static class FarmEngine
         }
         finally
         {
-            actionLock.Release();
+            lock (ActiveUsers)
+            {
+                ActiveUsers.Remove(userId);
+                if (ActiveUsers.Count == 0) _drained?.TrySetResult();
+            }
         }
     }
 

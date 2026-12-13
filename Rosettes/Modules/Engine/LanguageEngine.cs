@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -22,6 +21,8 @@ public static class LanguageEngine
 
     private sealed class ConversationState
     {
+        public int Users;
+        public DateTimeOffset LastUsed;
         public SemaphoreSlim TurnLock { get; } = new(1, 1);
         public List<JObject> History { get; } = [];
         public DateTimeOffset? StartedAt { get; set; }
@@ -46,11 +47,47 @@ public static class LanguageEngine
 
     private sealed record RequestResult(HttpStatusCode StatusCode, string Body, MmipResponse? Data);
 
-    private static readonly ConcurrentDictionary<ulong, ConversationState> Conversations = new();
+    private const int MaxConversations = 128;
+    private static readonly TimeSpan IdleTimeout = TimeSpan.FromDays(1);
+    private static readonly Dictionary<ulong, ConversationState> Conversations = [];
+
+    internal static void TrimConversations()
+    {
+        lock (Conversations)
+        {
+            var cutoff = DateTimeOffset.UtcNow - IdleTimeout;
+            foreach (var (id, state) in Conversations)
+                if (state.Users == 0 && state.LastUsed <= cutoff) Conversations.Remove(id);
+        }
+    }
+
+    private static ConversationState? AcquireConversation(ulong channelId)
+    {
+        lock (Conversations)
+        {
+            if (!Conversations.TryGetValue(channelId, out var state))
+            {
+                if (Conversations.Count >= MaxConversations)
+                {
+                    var oldest = Conversations.Where(pair => pair.Value.Users == 0)
+                        .OrderBy(pair => pair.Value.LastUsed).FirstOrDefault();
+                    if (oldest.Value is null) return null;
+                    Conversations.Remove(oldest.Key);
+                }
+                state = new ConversationState();
+                Conversations.Add(channelId, state);
+            }
+
+            // Count queued turns too, so eviction never splits a channel across two locks.
+            state.Users++;
+            return state;
+        }
+    }
 
     public static async Task<(bool, bool, string)> GetResponseAsync(ulong channelId, ulong userId, string message, string userName)
     {
-        var state = Conversations.GetOrAdd(channelId, static _ => new ConversationState());
+        var state = AcquireConversation(channelId);
+        if (state is null) return (false, false, "Chat is busy. Please try again shortly.");
         await state.TurnLock.WaitAsync();
 
         try
@@ -111,6 +148,13 @@ public static class LanguageEngine
         }
         finally
         {
+            lock (Conversations)
+            {
+                state.LastUsed = DateTimeOffset.UtcNow;
+                state.Users--;
+                if (state.Users == 0 && state.History.Count == 0 && state.PendingChat is null && state.PendingCompaction is null)
+                    Conversations.Remove(channelId);
+            }
             state.TurnLock.Release();
         }
     }

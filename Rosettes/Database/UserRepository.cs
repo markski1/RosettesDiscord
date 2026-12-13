@@ -15,15 +15,7 @@ public class UserRepository
 
         const string sql = "SELECT id, username, namecache, exp, mainpet FROM users";
 
-        try
-        {
-            return await db.QueryAsync<User>(sql, new { });
-        }
-        catch (Exception ex)
-        {
-            Global.GenerateErrorMessage("sql-getallusers", $"sqlException code {ex.Message}");
-            return new List<User>();
-        }
+        return await db.QueryAsync<User>(sql);
     }
 
     public static async Task<bool> CheckUserExists(IUser user)

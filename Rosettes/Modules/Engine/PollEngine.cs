@@ -1,6 +1,6 @@
 using Dapper;
 using Discord;
-using Discord.WebSocket;
+using MySqlConnector;
 using Rosettes.Core;
 using Rosettes.Database;
 
@@ -8,7 +8,9 @@ namespace Rosettes.Modules.Engine;
 
 public static class PollEngine
 {
-    public static async Task<bool> AddPoll(ulong id, string question, string option1, string option2, string option3, string option4)
+    private static readonly StripedLocks ResultLocks = new();
+
+    public static async Task<bool> AddPoll(ulong id, Poll poll)
     {
         using var db = DatabasePool.GetConnection();
 
@@ -19,16 +21,7 @@ public static class PollEngine
 
         try
         {
-            return await db.ExecuteAsync(
-                sql, 
-                new { 
-                    Id = id, 
-                    Question = question,
-                    Option1 = option1,
-                    Option2 = option2,
-                    Option3 = option3,
-                    Option4 = option4 
-                }) > 0;
+            return await db.ExecuteAsync(sql, new { id, poll.Question, poll.Option1, poll.Option2, poll.Option3, poll.Option4 }) == 1;
         }
         catch (Exception ex)
         {
@@ -37,79 +30,68 @@ public static class PollEngine
         }
     }
 
-    public static async Task<string> VoteInPoll(ulong userId, SocketUserMessage pollMessage, string option)
+    internal static async Task RemoveUnpublishedPoll(ulong id)
+    {
+        using var db = DatabasePool.GetConnection();
+        const string sql = "DELETE FROM polls WHERE id = @id AND count1 = 0 AND count2 = 0 AND count3 = 0 AND count4 = 0";
+        await db.ExecuteAsync(sql, new { id });
+    }
+
+    public static async Task<string> VoteInPoll(ulong userId, IUserMessage pollMessage, string option)
     {
         if (!int.TryParse(option, out var optionNumber) || optionNumber is < 1 or > 4)
         {
             return "There was an error counting your vote.";
         }
 
-        string columnName = $"count{optionNumber}";
+        ulong pollId = pollMessage.Id;
+        try
+        {
+            using var db = DatabasePool.GetConnection();
+            await db.OpenAsync();
+            await using var transaction = await db.BeginTransactionAsync();
+            const string insertVote = "INSERT INTO poll_votes (user_id, poll_id) VALUES (@userId, @pollId)";
+            await db.ExecuteAsync(insertVote, new { userId, pollId }, transaction);
 
-        using var db = DatabasePool.GetConnection();
-        
-        const string checkVoteSql = "SELECT 1 FROM poll_votes WHERE user_id = @userId AND poll_id = @pollId";
-        if (await db.ExecuteScalarAsync<bool>(checkVoteSql, new { userId, pollId = pollMessage.Id }))
+            string column = $"count{optionNumber}";
+            string update = $"UPDATE polls SET {column} = {column} + 1 WHERE id = @pollId";
+            if (await db.ExecuteAsync(update, new { pollId }, transaction) != 1)
+            {
+                await transaction.RollbackAsync();
+                return "This poll is no longer available.";
+            }
+            await transaction.CommitAsync();
+        }
+        catch (MySqlException ex) when (ex.ErrorCode == MySqlErrorCode.DuplicateKeyEntry)
         {
             return "You have already voted in this poll.";
         }
-
-        // Use a transaction so the user vote record and the vote itself are counted at once.
-        // Either both succeed or both fail.
-        if (db.State == System.Data.ConnectionState.Closed)
-        {
-            db.Open();
-        }
-
-        await using var transaction = await db.BeginTransactionAsync();
-        
-        try
-        {
-            const string insertVoteSql = "INSERT INTO poll_votes (user_id, poll_id) VALUES(@userId, @pollId)";
-            await db.ExecuteAsync(insertVoteSql, new { userId, pollId = pollMessage.Id }, transaction);
-
-            // Looks dirty, but columnName can't possibly ever be an unsafe value.
-            var updateCountSql = $"UPDATE polls SET `{columnName}` = `{columnName}` + 1 WHERE id = @pollId";
-            await db.ExecuteAsync(updateCountSql, new { pollId = pollMessage.Id }, transaction);
-
-            await transaction.CommitAsync();
-        }
         catch (Exception ex)
         {
-            await transaction.RollbackAsync();
             Global.GenerateErrorMessage("sql-voteInPoll", $"Transaction failed: {ex.Message}");
             return "Sorry, there was an error adding your vote.";
         }
-        
-        // Fetch the updated poll
-        var sql = $"SELECT question, option1, option2, option3, option4, count1, count2, count3, count4 FROM polls WHERE id=@Id";
-        Poll? pollResult = await db.QueryFirstOrDefaultAsync<Poll>(sql, new { pollMessage.Id });
 
-        if (pollResult is null) return "Your vote has been counted, but the results cannot be updated at this time.";
-        
-        var comps = new ComponentBuilder()
-            .WithButton(label: $"{pollResult.Option1} - {pollResult.Count1} votes", customId: "1", row: 0)
-            .WithButton(label: $"{pollResult.Option2} - {pollResult.Count2} votes", customId: "2", row: 1);
-        
-        if (pollResult.Option3 != "NOT_PROVIDED")
-        {
-            comps.WithButton(label: $"{pollResult.Option3} - {pollResult.Count3} votes", customId: "3", row: 2);
-        }
-        if (pollResult.Option4 != "NOT_PROVIDED")
-        {
-            comps.WithButton(label: $"{pollResult.Option4} - {pollResult.Count4} votes", customId: "4", row: 3);
-        }
-
+        // Read inside the lock so a queued edit always uses the latest committed totals.
+        var resultLock = ResultLocks[pollId];
+        await resultLock.WaitAsync();
         try
         {
-            await pollMessage.ModifyAsync(msg => msg.Components = comps.Build());
+            using var db = DatabasePool.GetConnection();
+            const string sql = "SELECT question, option1, option2, option3, option4, count1, count2, count3, count4 FROM polls WHERE id=@pollId";
+            var poll = await db.QuerySingleAsync<Poll>(sql, new { pollId });
+            await pollMessage.ModifyAsync(msg => msg.Components = poll.BuildButtons());
+            return "Your vote has been counted.";
         }
-        catch
+        catch (Exception ex)
         {
-            return "Your vote was counted, but I can't update the poll results because I don't have permissions to this channel. Please tell an admin!";
+            Global.GenerateErrorMessage("poll-results", $"Cannot update poll {pollId}: {ex.Message}");
+            return "Your vote was counted, but the results could not be updated.";
         }
-
-        return "Your vote has been counted.";
+        finally
+        {
+            resultLock.Release();
+        }
     }
 }
 
@@ -123,4 +105,17 @@ public record Poll(
     uint Count2,
     uint Count3,
     uint Count4
-);
+)
+{
+    public MessageComponent BuildButtons()
+    {
+        var buttons = new ComponentBuilder()
+            .WithButton($"{Option1} - {Count1} votes", "1", row: 0)
+            .WithButton($"{Option2} - {Count2} votes", "2", row: 1);
+        if (Option3 != "NOT_PROVIDED")
+            buttons.WithButton($"{Option3} - {Count3} votes", "3", row: 2);
+        if (Option4 != "NOT_PROVIDED")
+            buttons.WithButton($"{Option4} - {Count4} votes", "4", row: 3);
+        return buttons.Build();
+    }
+}

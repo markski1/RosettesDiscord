@@ -2,13 +2,15 @@
 using Discord.Interactions;
 using Discord.WebSocket;
 using Rosettes.Managers;
+using Rosettes.Modules.Commands.Alarms;
+using Rosettes.Modules.Minigame.Farming;
 using Rosettes.Modules.Engine;
 using Rosettes.Modules.Engine.Guild;
 using Rosettes.Modules.Minigame.Pets;
 
 namespace Rosettes.Core;
 
-public class RosettesMain
+public class RosettesMain : BackgroundService
 {
     private readonly DiscordSocketClient _client;
 
@@ -40,33 +42,68 @@ public class RosettesMain
         ServiceManager.SetProvider(collection);
     }
 
-    public async Task MainAsync()
+    public override async Task StartAsync(CancellationToken cancellationToken)
     {
-        // Identify with the token and connect to discord.
-        await _client.LoginAsync(TokenType.Bot, Settings.Token);
-        await _client.StartAsync();
-        
+        await UserEngine.LoadAllUsersFromDatabase();
+        await AutoRolesEngine.SyncWithDatabase();
 
-        // start thy stuff
-        await EventManager.SetupAsync();
-        TelemetryEngine.Setup();
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task OnReady()
+        {
+            ready.TrySetResult();
+            return Task.CompletedTask;
+        }
 
-        Global.FireAndForget(SyncPeriodically());
+        _client.Log += message =>
+        {
+            Console.WriteLine($"{DateTime.Now} | {message}");
+            return Task.CompletedTask;
+        };
+        _client.Ready += OnReady;
+        try
+        {
+            await _client.LoginAsync(TokenType.Bot, Settings.Token);
+            await _client.StartAsync();
+            await ready.Task.WaitAsync(TimeSpan.FromMinutes(2), cancellationToken);
+        }
+        finally
+        {
+            _client.Ready -= OnReady;
+        }
+
+        await GuildEngine.LoadAllGuildsFromDatabase();
+        await AlarmManager.LoadAllAlarmsFromDatabase();
+        await _client.SetActivityAsync(new Game("Homph", type: ActivityType.Playing, flags: ActivityProperties.Join, details: "mew wew"));
+        await _client.SetStatusAsync(UserStatus.Online);
 
         Global.HttpClient.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:132.0) Gecko/20100101 Firefox/132.0");
-
-        await Task.Delay(-1);
+        EventManager.Setup();
+        await ServiceManager.GetService<InteractionManager>().SetupAsync();
+        TelemetryEngine.Setup();
+        await base.StartAsync(cancellationToken);
     }
 
-    private static async Task SyncPeriodically()
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using PeriodicTimer timer = new(TimeSpan.FromMinutes(20));
-        while (await timer.WaitForNextTickAsync())
+        try
         {
-            await UserEngine.SyncWithDatabase();
-            await GuildEngine.SyncWithDatabase();
-            PetEngine.TimedThings();
-            await PetEngine.SyncWithDatabase();
+            while (await timer.WaitForNextTickAsync(stoppingToken))
+            {
+                await UserEngine.SyncWithDatabase();
+                await GuildEngine.SyncWithDatabase();
+                PetEngine.TimedThings();
+                await PetEngine.SyncWithDatabase();
+                LanguageEngine.TrimConversations();
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            await FarmEngine.DrainActionsAsync();
+            await Task.WhenAll(UserEngine.SyncWithDatabase(), PetEngine.SyncWithDatabase(), _client.StopAsync());
         }
     }
 }

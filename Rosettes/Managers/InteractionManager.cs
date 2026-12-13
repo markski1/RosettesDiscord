@@ -200,9 +200,10 @@ public class InteractionManager(DiscordSocketClient client, InteractionService c
                     await PetEngine.BeginNameChange(component);
                     break;
 
-                // if nothing else, it's poll stuff
-                default:
-                    await component.RespondAsync(await PollEngine.VoteInPoll(component.User.Id, component.Message, component.Data.CustomId), ephemeral: true);
+                case "1" or "2" or "3" or "4":
+                    await component.DeferAsync(ephemeral: true);
+                    var result = await PollEngine.VoteInPoll(component.User.Id, component.Message, action);
+                    await component.FollowupAsync(result, ephemeral: true);
                     break;
             }
         }, defer: IsFarmComponent(component.Data.CustomId));

@@ -12,15 +12,7 @@ public static class AlarmRepository
 
         const string sql = "SELECT id, datetime, user, channel, message FROM alarms";
 
-        try
-        {
-            return await db.QueryAsync<Alarm>(sql, new { });
-        }
-        catch (Exception ex)
-        {
-            Global.GenerateErrorMessage("sql-getallalarms", $"sqlException code {ex.Message}");
-            return new List<Alarm>();
-        }
+        return await db.QueryAsync<Alarm>(sql);
     }
 
     public static async Task<int?> InsertAlarm(Alarm alarm)
@@ -40,7 +32,7 @@ public static class AlarmRepository
             return await db.ExecuteScalarAsync<int>(sql, new
             {
                 alarm.DateTime,
-                User = alarm.User.Id,
+                User = alarm.UserId,
                 Channel = alarm.Channel.Id,
                 alarm.Message
             });

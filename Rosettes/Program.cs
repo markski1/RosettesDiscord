@@ -8,6 +8,7 @@ await PetEngine.LoadAllPetsFromDatabase();
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.Services.AddHostedService(_ => Global.RosettesMain);
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
@@ -28,4 +29,4 @@ app.UseCors(x => x
             .SetIsOriginAllowed(_ => true)
             .AllowCredentials());
 
-await Task.WhenAll(app.RunAsync(), Global.RosettesMain.MainAsync());
+await app.RunAsync();

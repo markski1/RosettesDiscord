@@ -146,7 +146,7 @@ public class MiscCommands : InteractionModuleBase<SocketInteractionContext>
         }
 
         var dbUser = await UserEngine.GetDbUser(component.User);
-        bool success = await AlarmManager.CreateAlarm(dueAt, dbUser, component.Channel, message);
+        bool success = await AlarmManager.CreateAlarm(dueAt, component.User.Id, component.Channel, message);
 
         if (success)
         {

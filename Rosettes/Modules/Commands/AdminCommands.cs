@@ -4,6 +4,7 @@ using Discord.WebSocket;
 using Rosettes.Core;
 using Rosettes.Modules.Engine;
 using Rosettes.Modules.Engine.Guild;
+using Poll = Rosettes.Modules.Engine.Poll;
 
 namespace Rosettes.Modules.Commands;
 
@@ -34,7 +35,7 @@ public class AdminCommands : InteractionModuleBase<SocketInteractionContext>
         await RespondWithModalAsync(modal.Build());
     }
 
-    public static async Task FollowUpPoll(string question, string option1, string option2, string option3, string option4, SocketModal component)
+    public static async Task FollowUpPoll(string question, string option1, string option2, string option3, string option4, IModalInteraction component)
     {
         // prevent option 4 with no option 3
         if (option3 == string.Empty && option4 != string.Empty)
@@ -47,38 +48,32 @@ public class AdminCommands : InteractionModuleBase<SocketInteractionContext>
         embed.Title = question;
         embed.Footer = new EmbedFooterBuilder { Text = "Choose one option, it cannot be changed.\nVoting is anonymous." };
 
-        var comps = new ComponentBuilder();
+        if (string.IsNullOrEmpty(option3)) option3 = "NOT_PROVIDED";
+        if (string.IsNullOrEmpty(option4)) option4 = "NOT_PROVIDED";
+        var poll = new Poll(question, option1, option2, option3, option4, 0, 0, 0, 0);
+        var buttons = poll.BuildButtons();
 
-        comps.WithButton(label: $"{option1} - 0 votes", customId: "1", row: 0);
-        comps.WithButton(label: $"{option2} - 0 votes", customId: "2", row: 1);
-
-        if (option3 != string.Empty)
-        {
-            comps.WithButton(label: $"{option3} - 0 votes", customId: "3", row: 2);
-        }
-        else
-        {
-            option3 = "NOT_PROVIDED";
-        }
-        if (option4 != string.Empty)
-        {
-            comps.WithButton(label: $"{option4} - 0 votes", customId: "4", row: 3);
-        }
-        else
-        {
-            option4 = "NOT_PROVIDED";
-        }
-
-        await component.RespondAsync(embed: embed.Build(), components: comps.Build());
-
-        ulong id = (await component.GetOriginalResponseAsync()).Id;
-
-        bool success = await PollEngine.AddPoll(id, question, option1, option2, option3, option4);
-
-        if (!success)
+        await component.RespondAsync(embed: embed.Build());
+        var message = await component.GetOriginalResponseAsync();
+        if (!await PollEngine.AddPoll(message.Id, poll))
         {
             await component.DeleteOriginalResponseAsync();
-            await component.RespondAsync("Sorry, there was an error creating this poll.", ephemeral: true);
+            await component.FollowupAsync("Sorry, there was an error creating this poll.", ephemeral: true);
+            return;
+        }
+
+        try
+        {
+            await component.ModifyOriginalResponseAsync(msg => msg.Components = buttons);
+        }
+        catch (Exception ex)
+        {
+            Global.GenerateErrorMessage("poll-publish", $"Could not enable poll {message.Id}: {ex.Message}");
+            // A timed-out edit may already have reached Discord.
+            if ((await component.GetOriginalResponseAsync()).Components.Count > 0) return;
+            await component.DeleteOriginalResponseAsync();
+            await PollEngine.RemoveUnpublishedPoll(message.Id);
+            await component.FollowupAsync("Sorry, there was an error publishing this poll.", ephemeral: true);
         }
     }
 

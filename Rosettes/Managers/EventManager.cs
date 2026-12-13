@@ -3,7 +3,6 @@ using Discord.Commands;
 using Discord.WebSocket;
 using Rosettes.Core;
 using Rosettes.Database;
-using Rosettes.Modules.Commands.Alarms;
 using Rosettes.Modules.Engine;
 using Rosettes.Modules.Engine.Guild;
 
@@ -12,72 +11,20 @@ namespace Rosettes.Managers;
 public static class EventManager
 {
     private static readonly DiscordSocketClient Client = ServiceManager.GetService<DiscordSocketClient>();
-    private static bool _booting = true;
 
-    public static Task SetupAsync()
+    public static void Setup()
     {
-        Client.Log += message =>
-        {
-            Console.WriteLine($"{DateTime.Now} | {message.ToString()}");
-            return Task.CompletedTask;
-        };
-
-
-        Client.Ready += OnReady;
-
         Client.JoinedGuild += OnJoinGuild;
         Client.LeftGuild += OnLeftGuild;
-
         Client.RoleCreated += OnRoleCreated;
         Client.RoleDeleted += OnRoleDeleted;
         Client.RoleUpdated += OnRoleUpdated;
-
         Client.ReactionAdded += OnReactionAdded;
         Client.ReactionRemoved += OnReactionRemoved;
-
         Client.UserJoined += OnUserJoin;
         Client.UserLeft += OnUserLeft;
-
         Client.UserVoiceStateUpdated += JqMonitorEngine.UserVcUpdated;
-
-        return Task.CompletedTask;
-    }
-
-    private static async Task OnReady()
-    {
-        if (_booting)
-        {
-            _booting = false;
-        }
-        else
-        {
-            return;
-        }
-
-
-        await UserEngine.LoadAllUsersFromDatabase();
-        _ = Task.Run(async () =>
-        {
-            await GuildEngine.LoadAllGuildsFromDatabase();
-            await AlarmManager.LoadAllAlarmsFromDatabase();
-            await AutoRolesEngine.SyncWithDatabase();
-        });
-
-        Game game = new("Homph", type: ActivityType.Playing, flags: ActivityProperties.Join, details: "mew wew");
-        await Client.SetActivityAsync(game);
-        await Client.SetStatusAsync(UserStatus.Online);
         Client.MessageReceived += OnMessageReceived;
-
-        // it never would be null if we get this far, but this puts IntelliSense at ease.
-        if (ServiceManager.Provider.GetService<InteractionManager>() is { } intMan)
-        {
-            await intMan.SetupAsync();
-        }
-        else
-        {
-            Global.GenerateErrorMessage("startup", "Service provider has not initialized in time????");
-        }
-
     }
 
     // fired when a message is received
