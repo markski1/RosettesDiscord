@@ -22,8 +22,7 @@ public static class UserEngine
 
         try
         {
-            foreach (User user in snapshot)
-                await user.Changes.SaveAsync(user, UserRepository.UpdateUser);
+            await PendingChanges.SaveAsync(snapshot, user => user.Changes, UserRepository.UpdateUsers);
         }
         catch (Exception e)
         {

@@ -23,7 +23,6 @@ public class InteractionManager(DiscordSocketClient client, InteractionService c
             return Task.CompletedTask;
         }
 
-        TelemetryEngine.Count(TelemetryType.Interaction);
         _ = Task.Run(async () =>
         {
             try
@@ -112,7 +111,6 @@ public class InteractionManager(DiscordSocketClient client, InteractionService c
 
     private Task OnButtonClicked(SocketMessageComponent component)
     {
-        TelemetryEngine.Count(TelemetryType.Interaction);
         return RunInteractionHandler(component, async () =>
         {
             string action = component.Data.CustomId;
@@ -281,18 +279,6 @@ public class InteractionManager(DiscordSocketClient client, InteractionService c
         }, defer: component.Data.CustomId is "buy" or "sell" or "sell_e");
     }
 
-    private Task OnGlobalCommandExecuted(SlashCommandInfo arg1, IInteractionContext arg2, Discord.Interactions.IResult arg3)
-    {
-        TelemetryEngine.Count(TelemetryType.Command);
-        TelemetryEngine.CountCommand(arg1.Name);
-        return Task.CompletedTask;
-    }
-
-    private Task OnGuildCommandExecuted(SocketSlashCommand arg)
-    {
-        return Task.CompletedTask;
-    }
-
     public async Task SetupAsync()
     {
         await commands.AddModulesAsync(Assembly.GetEntryAssembly(), services);
@@ -305,9 +291,5 @@ public class InteractionManager(DiscordSocketClient client, InteractionService c
         client.SelectMenuExecuted += OnMenuSelectionMade;
 
         client.ModalSubmitted += OnModalSubmitted;
-
-        client.SlashCommandExecuted += OnGuildCommandExecuted;
-
-        commands.SlashCommandExecuted += OnGlobalCommandExecuted;
     }
 }

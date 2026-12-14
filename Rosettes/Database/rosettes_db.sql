@@ -62,7 +62,8 @@ CREATE TABLE IF NOT EXISTS `autorole_groups` (
   `guildid` bigint(20) unsigned NOT NULL DEFAULT 0,
   `messageid` bigint(20) unsigned NOT NULL DEFAULT 0,
   `name` varchar(32) DEFAULT 'Autoroles!',
-  PRIMARY KEY (`id`)
+  PRIMARY KEY (`id`),
+  KEY `ix_autorole_groups_guildid` (`guildid`)
 ) ENGINE=InnoDB AUTO_INCREMENT=16 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- La exportación de datos fue deseleccionada.
@@ -90,10 +91,8 @@ CREATE TABLE IF NOT EXISTS `guilds` (
   `defaultrole` bigint(20) unsigned NOT NULL DEFAULT 0,
   `logchan` bigint(20) unsigned NOT NULL DEFAULT 0,
   `rpgchan` bigint(20) unsigned NOT NULL DEFAULT 0,
-  `telemetry` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL CHECK (json_valid(`telemetry`)),
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `id` (`id`)
+  PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- La exportación de datos fue deseleccionada.
@@ -178,18 +177,6 @@ CREATE TABLE IF NOT EXISTS `roles` (
 
 -- La exportación de datos fue deseleccionada.
 
--- Volcando estructura para tabla bot_db.telemetry
-CREATE TABLE IF NOT EXISTS `telemetry` (
-  `time` datetime DEFAULT current_timestamp(),
-  `cmd_count` int(11) DEFAULT NULL,
-  `interaction_count` int(11) DEFAULT NULL,
-  `message_count` int(11) DEFAULT NULL,
-  `count_by_command` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL CHECK (json_valid(`count_by_command`)),
-  KEY `time` (`time`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
-
--- La exportación de datos fue deseleccionada.
-
 -- Volcando estructura para tabla bot_db.users
 CREATE TABLE IF NOT EXISTS `users` (
   `id` bigint(20) unsigned NOT NULL DEFAULT 0,
@@ -197,8 +184,7 @@ CREATE TABLE IF NOT EXISTS `users` (
   `namecache` varchar(50) NOT NULL DEFAULT 'rosettes_unset',
   `exp` int(11) NOT NULL DEFAULT 0,
   `mainpet` int(11) NOT NULL DEFAULT 0,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `id` (`id`)
+  PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- La exportación de datos fue deseleccionada.
@@ -233,8 +219,7 @@ CREATE TABLE IF NOT EXISTS `users_inventory` (
   `seedbag` int(11) NOT NULL DEFAULT 0,
   `fishpole` int(11) NOT NULL DEFAULT 50,
   `farmtools` int(11) NOT NULL DEFAULT 50,
-  PRIMARY KEY (`id`) USING BTREE,
-  UNIQUE KEY `id` (`id`) USING BTREE
+  PRIMARY KEY (`id`) USING BTREE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci ROW_FORMAT=DYNAMIC;
 
 -- La exportación de datos fue deseleccionada.

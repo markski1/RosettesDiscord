@@ -90,18 +90,15 @@ public static class Farm
     {
         User dbUser = await UserEngine.GetDbUser(user);
         var crops = await FarmRepository.GetUserCrops(dbUser);
-        int plots = await FarmRepository.FetchInventoryItem(dbUser, "plots");
-        var degradedPlots = await FarmEngine.GetDegradedPlots(dbUser);
-        int seeds = await FarmEngine.GetItem(dbUser, "seedbag");
-        int dabloons = await FarmEngine.GetItem(dbUser, "dabloons");
-
-        var farm = BuildFarm(dbUser, crops, plots, degradedPlots, seeds, dabloons);
+        var inventory = await FarmRepository.GetInventory(dbUser);
+        var farm = BuildFarm(dbUser, crops, inventory);
         await FarmEngine.SendResponseAsync(interaction, components: farm, flags: MessageFlags.ComponentsV2);
     }
 
-    private static MessageComponent BuildFarm(User dbUser, IEnumerable<Crop> crops, int plots,
-        List<int> degradedPlots, int seeds, int dabloons)
+    private static MessageComponent BuildFarm(User dbUser, IEnumerable<Crop> crops, Inventory inventory)
     {
+        int seeds = inventory.Seedbag;
+        var degradedPlots = inventory.GetDegradedPlots();
         var container = Global.MakeRosettesContainer(Global.GreenAccent);
         container.WithTextDisplay("### Your farm");
         var cropsByPlot = crops.ToDictionary(c => c.PlotId);
@@ -112,7 +109,7 @@ public static class Farm
         int now = Now();
 
         List<string> plotLines = [];
-        for (int i = 1; i <= plots; i++)
+        for (int i = 1; i <= inventory.Plots; i++)
         {
             if (degradedPlots.Contains(i))
             {
@@ -135,7 +132,7 @@ public static class Farm
         container.WithTextDisplay(string.Join("\n", plotLines));
         bool canFish = dbUser.CanFish();
         string fishing = canFish ? "Fishing available" : $"Fish again <t:{dbUser.GetFishTime()}:R>";
-        container.WithTextDisplay($"{seeds} {Pluralize(seeds, "seed", "seeds")} - {dabloons} dabloons - {fishing}");
+        container.WithTextDisplay($"{seeds} {Pluralize(seeds, "seed", "seeds")} - {inventory.Dabloons} dabloons - {fishing}");
 
         ActionRowBuilder actions = new();
         if (anyCanBeHarvested) actions.WithButton("Harvest", "crops_harvest", ButtonStyle.Success, emote: new Emoji("🌾"));
@@ -173,7 +170,8 @@ public static class Farm
     {
         User dbUser = await UserEngine.GetDbUser(user);
 
-        var toolStatus = await FarmEngine.GetItem(dbUser, "farmtools");
+        var inventory = await FarmRepository.GetInventory(dbUser);
+        int toolStatus = inventory.Farmtools;
 
         if (toolStatus <= 0)
         {
@@ -183,9 +181,8 @@ public static class Farm
 
         List<Crop> fieldsToList = (await FarmRepository.GetUserCrops(dbUser)).ToList();
 
-        int plots = await FarmRepository.FetchInventoryItem(dbUser, "plots");
-
-        int seeds = await FarmRepository.FetchInventoryItem(dbUser, "seedbag");
+        int plots = inventory.Plots;
+        int seeds = inventory.Seedbag;
 
         if (seeds <= 0)
         {
@@ -196,8 +193,7 @@ public static class Farm
         List<int> occupiedPlots = [];
         occupiedPlots.AddRange(fieldsToList.Select(field => field.PlotId));
 
-        var degradedPlots = await FarmEngine.GetDegradedPlots(dbUser);
-        occupiedPlots.AddRange(degradedPlots);
+        occupiedPlots.AddRange(inventory.GetDegradedPlots());
 
         if (occupiedPlots.Count >= plots)
         {
@@ -254,7 +250,7 @@ public static class Farm
 
         if (plantedCrops.Count > 0)
         {
-            bool success = await FarmRepository.ApplyPlantingResults(dbUser, plantedCrops, plantedCrops.Count, totalToolDamage);
+            bool success = await FarmRepository.ApplyPlantingResults(dbUser, plantedCrops, totalToolDamage);
             if (!success)
             {
                 await FarmEngine.SendError(interaction, "Couldn’t save your planting. Please try again.");
@@ -344,7 +340,8 @@ public static class Farm
     {
         User dbUser = await UserEngine.GetDbUser(user);
 
-        var toolStatus = await FarmEngine.GetItem(dbUser, "farmtools");
+        var inventory = await FarmRepository.GetInventory(dbUser);
+        int toolStatus = inventory.Farmtools;
         if (toolStatus <= 0)
         {
             await FarmEngine.SendError(interaction, "Your farm tools broke. Pick up a new set at the shop.", showShop: true);
@@ -361,7 +358,7 @@ public static class Farm
         List<string> harvestTexts = [];
         Dictionary<string, int> rewards = [];
 
-        int totalPlots = await FarmRepository.FetchInventoryItem(dbUser, "plots");
+        int totalPlots = inventory.Plots;
         List<Crop> cropsToHarvest = (await FarmRepository.GetUserCrops(dbUser))
             .Where(crop => crop.UnixGrowth < now)
             .ToList();
@@ -434,7 +431,8 @@ public static class Farm
     {
         User dbUser = await UserEngine.GetDbUser(user);
 
-        var degradedPlots = await FarmEngine.GetDegradedPlots(dbUser);
+        var inventory = await FarmRepository.GetInventory(dbUser);
+        var degradedPlots = inventory.GetDegradedPlots();
         if (degradedPlots.Count == 0)
         {
             await FarmEngine.SendResponseAsync(interaction, "None of your plots need repair.", ephemeral: true);

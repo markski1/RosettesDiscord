@@ -4,21 +4,38 @@ internal sealed class PendingChanges
 {
     private int _dirty;
 
-    public void Mark() => Volatile.Write(ref _dirty, 1);
-
-    public async Task SaveAsync<T>(T item, Func<T, Task<bool>> save)
+    public void Mark()
     {
-        // Claim only changes made before this write.
-        if (Interlocked.Exchange(ref _dirty, 0) == 0) return;
+        Volatile.Write(ref _dirty, 1);
+    }
 
-        bool saved = false;
-        try
+    private bool Claim()
+    {
+        return Interlocked.Exchange(ref _dirty, 0) != 0;
+    }
+
+    public static async Task SaveAsync<T>(IEnumerable<T> items, Func<T, PendingChanges> changes, Func<T[], Task<bool>> save)
+    {
+        // Claim each batch immediately before writing it.
+        var dirty = items.Where(item => changes(item).Claim());
+        string? failure = null;
+        foreach (var batch in dirty.Chunk(50))
         {
-            saved = await save(item);
+            bool saved = false;
+            try
+            {
+                saved = await save(batch);
+            }
+            catch (Exception ex)
+            {
+                failure ??= ex.Message;
+            }
+
+            if (saved) continue;
+            foreach (var item in batch) changes(item).Mark();
+            failure ??= "Some rows were missing during synchronization.";
         }
-        finally
-        {
-            if (!saved) Mark();
-        }
+
+        if (failure is not null) throw new InvalidOperationException(failure);
     }
 }

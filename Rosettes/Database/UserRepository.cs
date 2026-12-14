@@ -95,25 +95,27 @@ public class UserRepository
         }
     }
 
-    public static async Task<bool> UpdateUser(User user)
+    public static async Task<bool> UpdateUsers(User[] users)
     {
         using var db = DatabasePool.GetConnection();
-
-        const string sql = """
-                           UPDATE users
-                           SET id=@Id, username=@Username, namecache=@NameCache, mainpet=@MainPet, exp=@Exp
-                           WHERE id = @Id
-                           """;
-
-        try
+        var parameters = new DynamicParameters();
+        List<string> rows = [];
+        for (int i = 0; i < users.Length; i++)
         {
-            return await db.ExecuteAsync(sql, new { user.Id, user.Username, user.NameCache, user.MainPet, user.Exp }) > 0;
+            var user = users[i];
+            rows.Add($"SELECT @id{i} id, @username{i} username, @name{i} namecache, @pet{i} mainpet, @exp{i} exp");
+            parameters.Add($"id{i}", user.Id);
+            parameters.Add($"username{i}", user.Username);
+            parameters.Add($"name{i}", user.NameCache);
+            parameters.Add($"pet{i}", user.MainPet);
+            parameters.Add($"exp{i}", user.Exp);
         }
-        catch (Exception ex)
-        {
-            Global.GenerateErrorMessage("sql-updateuser", $"sqlException code {ex.Message}");
-            return false;
-        }
+
+        string sql = $"""
+            UPDATE users u JOIN ({string.Join(" UNION ALL ", rows)}) v ON u.id = v.id
+            SET u.username = v.username, u.namecache = v.namecache, u.mainpet = v.mainpet, u.exp = v.exp
+            """;
+        return await db.ExecuteAsync(sql, parameters) == users.Length;
     }
 
     public static string HashRosettesKey(string rosettesKey)

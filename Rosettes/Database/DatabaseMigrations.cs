@@ -8,7 +8,8 @@ internal static class DatabaseMigrations
     private static readonly (int Version, Func<MySqlConnection, Task> Apply)[] Steps =
     [
         (1, AddDegradedPlots),
-        (2, RequireUniquePets)
+        (2, RequireUniquePets),
+        (3, UpdateIndexes)
     ];
 
     public static async Task ApplyAsync()
@@ -69,5 +70,28 @@ internal static class DatabaseMigrations
             throw new InvalidOperationException("Duplicate pets found. Reconcile duplicate (owner_id, pet_index) rows before restarting Rosettes.");
 
         await db.ExecuteAsync("ALTER TABLE pets ADD UNIQUE KEY uq_pets_owner_species (owner_id, pet_index)");
+    }
+
+    private static async Task UpdateIndexes(MySqlConnection db)
+    {
+        const string guildIndex = """
+            SELECT 1 FROM information_schema.statistics
+            WHERE table_schema = DATABASE() AND table_name = 'autorole_groups'
+              AND column_name = 'guildid' AND seq_in_index = 1
+            """;
+        if (!await db.ExecuteScalarAsync<bool>(guildIndex))
+            await db.ExecuteAsync("ALTER TABLE autorole_groups ADD INDEX ix_autorole_groups_guildid (guildid)");
+
+        const string duplicateId = """
+            SELECT index_name FROM information_schema.statistics
+            WHERE table_schema = DATABASE() AND table_name = @table AND index_name IN ('PRIMARY', 'id') AND non_unique = 0
+            GROUP BY index_name HAVING COUNT(*) = 1 AND MAX(column_name) = 'id'
+            """;
+        foreach (string table in new[] { "users_inventory", "users", "guilds" })
+        {
+            var indexes = await db.QueryAsync<string>(duplicateId, new { table });
+            if (indexes.Count() == 2)
+                await db.ExecuteAsync($"ALTER TABLE {table} DROP INDEX id");
+        }
     }
 }

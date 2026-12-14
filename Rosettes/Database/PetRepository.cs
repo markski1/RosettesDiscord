@@ -56,31 +56,26 @@ public abstract class PetRepository
         }
     }
 
-    public static async Task<bool> UpdatePet(Pet pet)
+    public static async Task<bool> UpdatePets(Pet[] pets)
     {
         using var db = DatabasePool.GetConnection();
-
-        const string sql = """
-                           UPDATE pets
-                           SET times_pet=@TimesPet, found_date=@FoundDate, happiness=@Happiness, exp=@Exp
-                           WHERE pet_id = @Id
-                           """;
-
-        try
+        var parameters = new DynamicParameters();
+        List<string> rows = [];
+        for (int i = 0; i < pets.Length; i++)
         {
-            return await db.ExecuteAsync(sql, new
-            {
-                TimesPet = pet.GetTimesPet(),
-                FoundDate = pet.GetFoundDate(),
-                Happiness = pet.GetHappiness(),
-                Exp = pet.GetExp(),
-                pet.Id
-            }) > 0;
+            var pet = pets[i];
+            rows.Add($"SELECT @id{i} id, @times{i} times_pet, @found{i} found_date, @happiness{i} happiness, @exp{i} exp");
+            parameters.Add($"id{i}", pet.Id);
+            parameters.Add($"times{i}", pet.GetTimesPet());
+            parameters.Add($"found{i}", pet.GetFoundDate());
+            parameters.Add($"happiness{i}", pet.GetHappiness());
+            parameters.Add($"exp{i}", pet.GetExp());
         }
-        catch (Exception ex)
-        {
-            Global.GenerateErrorMessage("sql-updatepet", $"sqlException code {ex.Message}");
-            return false;
-        }
+
+        string sql = $"""
+            UPDATE pets p JOIN ({string.Join(" UNION ALL ", rows)}) v ON p.pet_id = v.id
+            SET p.times_pet = v.times_pet, p.found_date = v.found_date, p.happiness = v.happiness, p.exp = v.exp
+            """;
+        return await db.ExecuteAsync(sql, parameters) == pets.Length;
     }
 }

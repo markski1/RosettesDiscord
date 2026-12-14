@@ -62,136 +62,118 @@ public static class FarmRepository
         }
     }
 
-    public static async Task<bool> ApplyPlantingResults(User user, IReadOnlyCollection<Crop> plantedCrops, int seedsUsed, int toolDamage)
+    public static async Task<bool> ApplyPlantingResults(User user, IReadOnlyCollection<Crop> crops, int toolDamage)
     {
-        using var db = DatabasePool.GetConnection();
+        if (crops.Count == 0 || toolDamage <= 0) return false;
 
-        if (db.State == System.Data.ConnectionState.Closed)
+        var parameters = new DynamicParameters();
+        List<string> rows = [];
+        int mask = 0;
+        foreach (var crop in crops)
         {
-            db.Open();
+            if (crop.UserId != user.Id || crop.PlotId is < 1 or > 3) return false;
+            int i = rows.Count;
+            rows.Add($"(@plot{i}, @id, @growth{i}, @water{i}, @type{i})");
+            parameters.Add($"plot{i}", crop.PlotId);
+            parameters.Add($"growth{i}", crop.UnixGrowth);
+            parameters.Add($"water{i}", crop.UnixNextWater);
+            parameters.Add($"type{i}", crop.CropType);
+            mask |= 1 << (crop.PlotId - 1);
         }
 
+        parameters.Add("id", user.Id);
+        const string update = """
+            UPDATE users_inventory
+            SET seedbag = seedbag - @seeds, farmtools = farmtools - @toolDamage
+            WHERE id = @id AND seedbag >= @seeds AND farmtools > 0
+              AND plots >= @lastPlot AND (plots_degraded & @mask) = 0
+            """;
+        string insert = $"""
+            INSERT INTO users_crops (plot_id, user_id, unix_growth, unix_next_water, crop_type)
+            VALUES {string.Join(", ", rows)}
+            """;
+
+        using var db = DatabasePool.GetConnection();
+        await db.OpenAsync();
         await using var transaction = await db.BeginTransactionAsync();
-
-        const string insertCropSql = """
-                                     INSERT INTO users_crops (plot_id, user_id, unix_growth, unix_next_water, crop_type)
-                                     VALUES(@plotId, @userId, @unixGrowth, @unixNextWater, @cropType)
-                                     """;
-
-        const string updateSeedSql = "UPDATE users_inventory SET seedbag = seedbag - @seedsUsed WHERE id = @id";
-        const string updateToolsSql = "UPDATE users_inventory SET farmtools = farmtools - @toolDamage WHERE id = @id";
-
         try
         {
-            foreach (var crop in plantedCrops)
-            {
-                await db.ExecuteAsync(insertCropSql, new
-                {
-                    plotId = crop.PlotId,
-                    userId = crop.UserId,
-                    unixGrowth = crop.UnixGrowth,
-                    unixNextWater = crop.UnixNextWater,
-                    cropType = crop.CropType
-                }, transaction);
-            }
-
-            if (seedsUsed > 0)
-                await db.ExecuteAsync(updateSeedSql, new { seedsUsed, id = user.Id }, transaction);
-
-            if (toolDamage > 0)
-                await db.ExecuteAsync(updateToolsSql, new { toolDamage, id = user.Id }, transaction);
-
+            var costs = new { user.Id, seeds = crops.Count, toolDamage, lastPlot = crops.Max(c => c.PlotId), mask };
+            if (await db.ExecuteAsync(update, costs, transaction) != 1) return false;
+            if (await db.ExecuteAsync(insert, parameters, transaction) != crops.Count) return false;
             await transaction.CommitAsync();
             return true;
         }
         catch (Exception ex)
         {
-            await transaction.RollbackAsync();
             Global.GenerateErrorMessage("sql-applyplanting", $"Transaction failed: {ex.Message}");
             return false;
         }
     }
 
-    public static async Task<bool> ApplyHarvestResults(User user, IReadOnlyCollection<Crop> harvestedCrops, IReadOnlyDictionary<string, int> rewards, int toolDamage,
-        int degradedPlotMask)
+    public static async Task<bool> ApplyHarvestResults(User user, IReadOnlyCollection<Crop> crops,
+        IReadOnlyDictionary<string, int> rewards, int toolDamage, int degradedPlotMask)
     {
-        foreach (var reward in rewards)
-        {
-            if (!FarmEngine.IsValidItem(reward.Key)) return false;
-        }
+        if (crops.Count == 0 || toolDamage <= 0 || crops.Any(crop => crop.UserId != user.Id)) return false;
+        if (rewards.Keys.Any(item => item is not ("tomato" or "carrot" or "potato"))) return false;
+
+        const string update = """
+            UPDATE users_inventory
+            SET tomato = tomato + @tomatoes, carrot = carrot + @carrots, potato = potato + @potatoes,
+                farmtools = farmtools - @toolDamage, plots_degraded = plots_degraded | @degradedPlotMask
+            WHERE id = @id AND farmtools > 0
+            """;
+        const string delete = """
+            DELETE FROM users_crops WHERE user_id = @id AND plot_id IN @plots AND unix_growth < @now
+            """;
 
         using var db = DatabasePool.GetConnection();
-
-        if (db.State == System.Data.ConnectionState.Closed)
-        {
-            db.Open();
-        }
-
+        await db.OpenAsync();
         await using var transaction = await db.BeginTransactionAsync();
-
-        const string deleteCropSql = """
-                                     DELETE FROM users_crops
-                                     WHERE user_id = @userId AND plot_id = @plotId
-                                     """;
-        const string updateToolsSql = "UPDATE users_inventory SET farmtools = farmtools - @toolDamage WHERE id = @id";
-        const string updateDegradedPlotsSql = "UPDATE users_inventory SET plots_degraded = plots_degraded | @degradedPlotMask WHERE id = @id";
-
         try
         {
-            foreach (var crop in harvestedCrops)
+            var changes = new
             {
-                int deleted = await db.ExecuteAsync(
-                    deleteCropSql,
-                    new { userId = crop.UserId, plotId = crop.PlotId },
-                    transaction);
-
-                if (deleted != 1)
-                {
-                    await transaction.RollbackAsync();
-                    return false;
-                }
-            }
-
-            foreach (var reward in rewards.Where(r => r.Value != 0))
-            {
-                var updateRewardSql = $"UPDATE users_inventory SET `{reward.Key}` = `{reward.Key}` + @amount WHERE id = @id";
-                await db.ExecuteAsync(updateRewardSql, new { amount = reward.Value, id = user.Id }, transaction);
-            }
-
-            if (toolDamage > 0)
-                await db.ExecuteAsync(updateToolsSql, new { toolDamage, id = user.Id }, transaction);
-
-            if (degradedPlotMask != 0)
-                await db.ExecuteAsync(updateDegradedPlotsSql, new { degradedPlotMask, id = user.Id }, transaction);
-
+                user.Id, toolDamage, degradedPlotMask,
+                tomatoes = rewards.GetValueOrDefault("tomato"),
+                carrots = rewards.GetValueOrDefault("carrot"),
+                potatoes = rewards.GetValueOrDefault("potato")
+            };
+            if (await db.ExecuteAsync(update, changes, transaction) != 1) return false;
+            var selection = new { user.Id, plots = crops.Select(c => c.PlotId).ToArray(), now = Global.CurrentUnix() };
+            if (await db.ExecuteAsync(delete, selection, transaction) != crops.Count) return false;
             await transaction.CommitAsync();
             return true;
         }
         catch (Exception ex)
         {
-            await transaction.RollbackAsync();
             Global.GenerateErrorMessage("sql-applyharvest", $"Transaction failed: {ex.Message}");
             return false;
         }
     }
 
-    public static async Task<int> FetchInventoryItem(User user, string item)
+    public static async Task<Inventory> GetInventory(User user)
     {
-        if (!FarmEngine.IsValidItem(item))
-            throw new ArgumentException($"Unknown inventory item: {item}", nameof(item));
-
+        const string sql = """
+            SELECT dabloons, seedbag, plots, plots_degraded AS DegradedMask, farmtools, fishpole,
+                   tomato, carrot, potato, fish, uncommonfish, rarefish, shrimp, garbage
+            FROM users_inventory WHERE id = @id
+            """;
         using var db = DatabasePool.GetConnection();
+        return await db.QuerySingleAsync<Inventory>(sql, new { user.Id });
+    }
 
-        var sql = $"SELECT `{item}` FROM users_inventory WHERE id=@id";
-
+    private static async Task<bool> UpdateInventory(string sql, object parameters, string source)
+    {
+        using var db = DatabasePool.GetConnection();
         try
         {
-            return await db.QueryFirstOrDefaultAsync<int>(sql, new { id = user.Id });
+            return await db.ExecuteAsync(sql, parameters) == 1;
         }
         catch (Exception ex)
         {
-            Global.GenerateErrorMessage("sql-getinventoryitem", $"sqlException code {ex.Message}");
-            throw;
+            Global.GenerateErrorMessage(source, $"Inventory update failed: {ex.Message}");
+            return false;
         }
     }
 
@@ -199,31 +181,19 @@ public static class FarmRepository
     {
         if (!FarmEngine.IsValidItem(item) || amount <= 0) return false;
 
-        using var db = DatabasePool.GetConnection();
-
         string sql = $"""
                      UPDATE users_inventory
                      SET `{item}` = `{item}` - @amount
                      WHERE id=@id AND `{item}` >= @amount
                      """;
 
-        try
-        {
-            return await db.ExecuteAsync(sql, new { amount, id = user.Id }) == 1;
-        }
-        catch (Exception ex)
-        {
-            Global.GenerateErrorMessage("sql-consumeinventory", $"sqlException code {ex.Message}");
-            return false;
-        }
+        return await UpdateInventory(sql, new { amount, user.Id }, "sql-consumeinventory");
     }
 
     public static async Task<bool> ApplyFishingResults(User user, string caughtItem, int toolDamage)
     {
         if (!FarmEngine.IsValidItem(caughtItem) || caughtItem == "dabloons" || toolDamage <= 0)
             return false;
-
-        using var db = DatabasePool.GetConnection();
 
         string sql = $"""
                      UPDATE users_inventory
@@ -232,15 +202,7 @@ public static class FarmRepository
                      WHERE id=@id AND fishpole > 0
                      """;
 
-        try
-        {
-            return await db.ExecuteAsync(sql, new { toolDamage, id = user.Id }) == 1;
-        }
-        catch (Exception ex)
-        {
-            Global.GenerateErrorMessage("sql-applyfishing", $"sqlException code {ex.Message}");
-            return false;
-        }
+        return await UpdateInventory(sql, new { toolDamage, user.Id }, "sql-applyfishing");
     }
 
     public static async Task<bool> TryPurchaseInventoryItem(
@@ -254,8 +216,6 @@ public static class FarmRepository
         if (!FarmEngine.IsValidItem(item) || item == "dabloons" || amount <= 0 || cost <= 0)
             return false;
 
-        using var db = DatabasePool.GetConnection();
-
         string itemUpdate = replaceItem
             ? $"`{item}` = @amount"
             : $"`{item}` = `{item}` + @amount";
@@ -268,21 +228,7 @@ public static class FarmRepository
                      WHERE id = @id AND dabloons >= @cost{maximumCondition}
                      """;
 
-        try
-        {
-            return await db.ExecuteAsync(sql, new
-            {
-                amount,
-                cost,
-                id = user.Id,
-                maximumCurrentValue
-            }) == 1;
-        }
-        catch (Exception ex)
-        {
-            Global.GenerateErrorMessage("sql-purchaseitem", $"sqlException code {ex.Message}");
-            return false;
-        }
+        return await UpdateInventory(sql, new { amount, cost, user.Id, maximumCurrentValue }, "sql-purchaseitem");
     }
 
     public static async Task<bool> TrySellInventoryItem(User user, string item, int amount, int proceeds)
@@ -290,30 +236,18 @@ public static class FarmRepository
         if (!FarmEngine.IsValidItem(item) || item == "dabloons" || amount <= 0 || proceeds <= 0)
             return false;
 
-        using var db = DatabasePool.GetConnection();
-
         string sql = $"""
                      UPDATE users_inventory
                      SET `{item}` = `{item}` - @amount, dabloons = dabloons + @proceeds
                      WHERE id = @id AND `{item}` >= @amount
                      """;
 
-        try
-        {
-            return await db.ExecuteAsync(sql, new { amount, proceeds, id = user.Id }) == 1;
-        }
-        catch (Exception ex)
-        {
-            Global.GenerateErrorMessage("sql-sellitem", $"sqlException code {ex.Message}");
-            return false;
-        }
+        return await UpdateInventory(sql, new { amount, proceeds, user.Id }, "sql-sellitem");
     }
 
     public static async Task<bool> TryRestorePlots(User user, int cost)
     {
         if (cost <= 0) return false;
-
-        using var db = DatabasePool.GetConnection();
 
         const string sql = """
                            UPDATE users_inventory
@@ -321,33 +255,6 @@ public static class FarmRepository
                            WHERE id = @id AND dabloons >= @cost AND plots_degraded != 0
                            """;
 
-        try
-        {
-            return await db.ExecuteAsync(sql, new { cost, id = user.Id }) == 1;
-        }
-        catch (Exception ex)
-        {
-            Global.GenerateErrorMessage("sql-restoreplots", $"sqlException code {ex.Message}");
-            return false;
-        }
-    }
-
-    public static async Task<bool> SetInventoryItem(User user, string item, int newValue)
-    {
-        if (!FarmEngine.IsValidItem(item)) return false;
-
-        using var db = DatabasePool.GetConnection();
-
-        var sql = $"UPDATE users_inventory SET {item} = @newValue WHERE id=@id";
-
-        try
-        {
-            return await db.ExecuteAsync(sql, new { newValue, id = user.Id }) > 0;
-        }
-        catch (Exception ex)
-        {
-            Global.GenerateErrorMessage("sql-modifyinventory", $"sqlException code {ex.Message}");
-            return false;
-        }
+        return await UpdateInventory(sql, new { cost, user.Id }, "sql-restoreplots");
     }
 }

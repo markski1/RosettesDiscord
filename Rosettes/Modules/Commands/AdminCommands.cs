@@ -135,7 +135,7 @@ public class AdminCommands : InteractionModuleBase<SocketInteractionContext>
 
         await mid.AddReactionsAsync(emojis);
 
-        await GuildEngine.UpdateGuild(dbGuild);
+        await GuildEngine.UpdateGuilds([dbGuild]);
 
         if (!await AutoRolesEngine.UpdateGroupMessageId(code, mid.Id))
         {

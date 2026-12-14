@@ -20,47 +20,25 @@ public static class GuildEngine
             snapshot = [.._guildCache];
         }
 
-        try
-        {
-            foreach (Guild guild in snapshot)
-            {
-                await UpdateGuild(guild);
-            }
-        }
-        catch (Exception e)
-        {
-            Global.GenerateErrorMessage("gengine", $"Failed to sync guilds. Error: {e.Message}");
-        }
+        await UpdateGuilds(snapshot);
     }
 
-    public static async Task<bool> UpdateGuild(Guild guild)
+    public static async Task UpdateGuilds(IEnumerable<Guild> guilds)
     {
         var client = ServiceManager.GetService<DiscordSocketClient>();
-
-        // Guild may have been abandoned.
-        if (client.Guilds.All(x => x.Id != guild.Id))
+        var active = guilds.Where(guild => client.GetGuild(guild.Id) is not null);
+        foreach (var batch in active.Chunk(50))
         {
-            return false;
-        }
-
-        // Guild may not be in DB if insert failed on join.
-        guild.SelfTest();
-        if (await GuildRepository.UpdateGuild(guild))
-        {
-            await guild.ReloadSettings();
-        }
-        else
-        {
-            // handle deletion or memory resets
-            SocketGuild? foundGuild = client.Guilds.FirstOrDefault(x => x.Id == guild.Id);
-            if (foundGuild is null)
+            try
             {
-                return false;
+                foreach (var guild in batch) guild.SelfTest();
+                await GuildRepository.SyncGuilds(batch);
             }
-
-            return await GuildRepository.InsertGuild(guild);
+            catch (Exception ex)
+            {
+                Global.GenerateErrorMessage("gengine", $"Failed to sync guilds. Error: {ex.Message}");
+            }
         }
-        return true;
     }
 
     public static void RemoveGuildFromCache(ulong guildid)
@@ -204,6 +182,13 @@ public class Guild
     // - Char 5: Monitor voicechat toggle
     //
     public string Settings => _settings.Settings;
+    internal GuildSettings CurrentSettings => _settings;
+
+    internal void RefreshSettings(GuildSettings previous, GuildSettings refreshed)
+    {
+        // Keep any panel edits that completed during the batch.
+        Interlocked.CompareExchange(ref _settings, refreshed, previous);
+    }
 
     // normal constructor
     public Guild(SocketGuild? guild)

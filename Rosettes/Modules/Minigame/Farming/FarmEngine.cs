@@ -138,9 +138,6 @@ public static class FarmEngine
         return InventoryItems.ContainsKey(choice);
     }
 
-    public static Task<int> GetItem(User dbUser, string name) =>
-        FarmRepository.FetchInventoryItem(dbUser, name);
-
     public static async Task<string?> GetFarmCommandError(SocketInteractionContext context)
     {
         if (context.Guild is null)
@@ -220,7 +217,8 @@ public static class FarmEngine
                     break;
                 }
 
-                if (await GetItem(dbUser, "dabloons") < totalCost)
+                var inventory = await FarmRepository.GetInventory(dbUser);
+                if (inventory.Dabloons < totalCost)
                 {
                     text = $"You don't have {totalCost} {GetItemName("dabloons")}";
                     break;
@@ -234,7 +232,7 @@ public static class FarmEngine
                             text = "There was an error parsing your shop request.";
                             break;
                         }
-                        if (await GetItem(dbUser, "fishpole") >= 30)
+                        if (inventory.Fishpole >= 30)
                         {
                             text = "Your fishing rod is still in good shape.";
                             break;
@@ -247,7 +245,7 @@ public static class FarmEngine
                             text = "There was an error parsing your shop request.";
                             break;
                         }
-                        if (await GetItem(dbUser, "farmtools") >= 30)
+                        if (inventory.Farmtools >= 30)
                         {
                             text = "Your farm tools are still in good shape.";
                             break;
@@ -260,7 +258,7 @@ public static class FarmEngine
                             text = "There was an error parsing your shop request.";
                             break;
                         }
-                        if (await GetItem(dbUser, "plots") >= 3)
+                        if (inventory.Plots >= 3)
                         {
                             text = "For the time being, you may not own more than 3 plots of land.";
                             break;
@@ -296,9 +294,9 @@ public static class FarmEngine
         // reset the shop component options
         try
         {
-            int dabloons = await GetItem(dbUser, "dabloons");
+            var inventory = await FarmRepository.GetInventory(dbUser);
 
-            await component.ModifyOriginalResponseAsync(message => message.Components = BuildShop(dabloons));
+            await component.ModifyOriginalResponseAsync(message => message.Components = BuildShop(inventory.Dabloons));
         }
         catch
         {
@@ -331,44 +329,27 @@ public static class FarmEngine
 
     private static async Task<string> ItemSell(User dbUser, string selling, int amount, int cost, bool everything)
     {
-        int availableAmount = await GetItem(dbUser, selling);
+        var inventory = await FarmRepository.GetInventory(dbUser);
+        int availableAmount = inventory.GetAmount(selling);
         if (availableAmount < amount) return $"You don't have enough {GetItemName(selling)} to sell.";
 
-        if (everything)
-        {
-            int timesToSell = availableAmount / amount;
-
-            int totalSold = amount * timesToSell;
-            int totalEarned = cost * timesToSell;
-
-            // shouldn't happen, but...
-            while (totalSold > availableAmount)
-            {
-                totalSold -= amount;
-            }
-
-            bool sold = await FarmRepository.TrySellInventoryItem(dbUser, selling, totalSold, totalEarned);
-            if (!sold)
-                return "The sale could not be completed because your inventory changed. Please try again.";
-
-            return $"Sold {GetItemName(selling)} × {totalSold} for {totalEarned} dabloons.";
-        }
-
-        bool completed = await FarmRepository.TrySellInventoryItem(dbUser, selling, amount, cost);
-        if (!completed)
+        int batches = everything ? availableAmount / amount : 1;
+        int totalSold = amount * batches;
+        int totalEarned = checked(cost * batches);
+        bool sold = await FarmRepository.TrySellInventoryItem(dbUser, selling, totalSold, totalEarned);
+        if (!sold)
             return "The sale could not be completed because your inventory changed. Please try again.";
 
-        return $"Sold {GetItemName(selling)} × {amount} for {cost} dabloons.";
-
+        return $"Sold {GetItemName(selling)} × {totalSold} for {totalEarned} dabloons.";
     }
 
-    private static async Task<string> ListItems(User user, List<string> items)
+    private static string ListItems(Inventory inventory, List<string> items)
     {
         string list = "";
 
         foreach (var item in items)
         {
-            int amount = await GetItem(user, item);
+            int amount = inventory.GetAmount(item);
 
             if (item is "fishpole" or "farmtools")
             {
@@ -388,7 +369,8 @@ public static class FarmEngine
     {
         var dbUser = await UserEngine.GetDbUser(user);
 
-        var poleStatus = await GetItem(dbUser, "fishpole");
+        var inventory = await FarmRepository.GetInventory(dbUser);
+        int poleStatus = inventory.Fishpole;
 
         if (poleStatus <= 0)
         {
@@ -475,15 +457,16 @@ public static class FarmEngine
 
         User dbUser = await UserEngine.GetDbUser(user);
 
-        int dabloons = await GetItem(dbUser, "dabloons");
-        int seeds = await GetItem(dbUser, "seedbag");
+        var inventory = await FarmRepository.GetInventory(dbUser);
+        int dabloons = inventory.Dabloons;
+        int seeds = inventory.Seedbag;
 
         ContainerBuilder container = Global.MakeRosettesContainer();
         container.WithTextDisplay("### Inventory");
         container.WithTextDisplay($"{dabloons} dabloons - {seeds} {(seeds == 1 ? "seed" : "seeds")} - {dbUser.Exp} XP");
-        string tools = await ListItems(dbUser, ["fishpole", "farmtools"]);
+        string tools = ListItems(inventory, ["fishpole", "farmtools"]);
         container.WithTextDisplay(tools.TrimEnd());
-        string items = await ListItems(dbUser, ["tomato", "carrot", "potato", "fish", "uncommonfish", "rarefish", "shrimp", "garbage"]);
+        string items = ListItems(inventory, ["tomato", "carrot", "potato", "fish", "uncommonfish", "rarefish", "shrimp", "garbage"]);
         if (items.Length > 0) container.WithTextDisplay(items.TrimEnd());
 
         container.WithActionRow(new ActionRowBuilder()
@@ -503,9 +486,9 @@ public static class FarmEngine
         var dbUser = await UserEngine.GetDbUser(user);
         if (!dbUser.IsValid()) return;
 
-        int dabloons = await GetItem(dbUser, "dabloons");
+        var inventory = await FarmRepository.GetInventory(dbUser);
 
-        await SendResponseAsync(interaction, components: BuildShop(dabloons), flags: MessageFlags.Ephemeral | MessageFlags.ComponentsV2);
+        await SendResponseAsync(interaction, components: BuildShop(inventory.Dabloons), flags: MessageFlags.Ephemeral | MessageFlags.ComponentsV2);
     }
 
     private static MessageComponent BuildShop(int dabloons)
@@ -540,34 +523,6 @@ public static class FarmEngine
             .WithButton("Inventory", "inventory", ButtonStyle.Secondary, emote: new Emoji("🎒"))
             .WithButton("Farm", "farm", ButtonStyle.Secondary, emote: new Emoji("🏡")));
         return new ComponentBuilderV2().WithContainer(container).Build();
-    }
-
-    public static async Task<List<int>> GetDegradedPlots(User dbUser)
-    {
-        int mask = await GetItem(dbUser, "plots_degraded");
-        if (mask <= 0) return [];
-
-        List<int> plots = [];
-        for (int i = 0; i < 3; i++)
-        {
-            if ((mask & (1 << i)) != 0)
-                plots.Add(i + 1);
-        }
-        return plots;
-    }
-
-    public static async Task<bool> IsPlotDegraded(User dbUser, int plotId)
-    {
-        int mask = await GetItem(dbUser, "plots_degraded");
-        return (mask & (1 << (plotId - 1))) != 0;
-    }
-
-    public static async Task DegradePlot(User dbUser, int plotId)
-    {
-        int mask = await GetItem(dbUser, "plots_degraded");
-        int newMask = mask | (1 << (plotId - 1));
-        if (newMask == mask) return;
-        await FarmRepository.SetInventoryItem(dbUser, "plots_degraded", newMask);
     }
 
     public static Task<bool> RestoreAllPlots(User dbUser) =>

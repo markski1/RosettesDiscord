@@ -106,23 +106,36 @@ public class GuildRepository
         }
     }
 
-    public static async Task<bool> UpdateGuild(Guild guild)
+    public static async Task SyncGuilds(Guild[] guilds)
     {
         using var db = DatabasePool.GetConnection();
-
-        const string sql = """
-                           UPDATE guilds
-                           SET namecache=@NameCache, members=@Members, ownerid=@OwnerId
-                           WHERE id = @Id
-                           """;
-        try
+        var parameters = new DynamicParameters();
+        List<string> rows = [];
+        var previous = guilds.ToDictionary(guild => guild.Id, guild => guild.CurrentSettings);
+        for (int i = 0; i < guilds.Length; i++)
         {
-            return await db.ExecuteAsync(sql, new { guild.Id, guild.NameCache, guild.Members, guild.OwnerId }) > 0;
+            var guild = guilds[i];
+            rows.Add($"(@id{i}, @name{i}, @members{i}, @settings{i}, @owner{i})");
+            parameters.Add($"id{i}", guild.Id);
+            parameters.Add($"name{i}", guild.NameCache);
+            parameters.Add($"members{i}", guild.Members);
+            parameters.Add($"settings{i}", guild.Settings);
+            parameters.Add($"owner{i}", guild.OwnerId);
         }
-        catch (Exception ex)
+
+        string sql = $"""
+            INSERT INTO guilds (id, namecache, members, settings, ownerid)
+            VALUES {string.Join(", ", rows)}
+            ON DUPLICATE KEY UPDATE namecache = VALUES(namecache), members = VALUES(members), ownerid = VALUES(ownerid);
+
+            SELECT id, namecache, members, settings, ownerid, defaultrole, logchan, rpgchan FROM guilds WHERE id IN @ids
+            """;
+        parameters.Add("ids", previous.Keys.ToArray());
+        var refreshed = (await db.QueryAsync<Guild>(sql, parameters)).ToDictionary(guild => guild.Id);
+        foreach (var guild in guilds)
         {
-            Global.GenerateErrorMessage("sql-updateguild", $"sqlException code {ex.Message}");
-            return false;
+            if (refreshed.TryGetValue(guild.Id, out var row))
+                guild.RefreshSettings(previous[guild.Id], row.CurrentSettings);
         }
     }
 

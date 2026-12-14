@@ -30,7 +30,7 @@ public class Pet
     public int LastInteracted = 0;
     public int LastPet = 0;
     public int LastFed = 0;
-    private readonly PendingChanges _changes = new();
+    internal readonly PendingChanges Changes = new();
 
     public Pet(int pet_id, int pet_index, ulong owner_id, string pet_name, int exp, int times_pet, int found_date, int happiness)
     {
@@ -46,7 +46,7 @@ public class Pet
         if (_foundDate == 0)
         {
             _foundDate = Global.CurrentUnix();
-            _changes.Mark();
+            Changes.Mark();
         }
     }
 
@@ -60,7 +60,7 @@ public class Pet
             int happiness = ModifyHappiness(Global.Randomize(10) + 8);
             AddExp(1);
             _timesPet++;
-            _changes.Mark();
+            Changes.Mark();
             return happiness;
         }
     }
@@ -82,7 +82,7 @@ public class Pet
                 LastFed = Global.CurrentUnix() + 300;
                 int happiness = ModifyHappiness(Global.Randomize(10) + 5);
                 AddExp(1);
-                _changes.Mark();
+                Changes.Mark();
                 return (FeedStatus.Allowed, happiness);
             }
         }
@@ -100,7 +100,7 @@ public class Pet
             int change = value - _happiness;
             if (change == 0) return 0;
             _happiness = value;
-            _changes.Mark();
+            Changes.Mark();
             return change;
         }
     }
@@ -152,6 +152,4 @@ public class Pet
     {
         return _happiness;
     }
-
-    public Task UpdateSelf() => _changes.SaveAsync(this, PetRepository.UpdatePet);
 }

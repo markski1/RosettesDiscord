@@ -463,10 +463,7 @@ public static class PetEngine
 
         try
         {
-            foreach (var pet in snapshot)
-            {
-                await pet.UpdateSelf();
-            }
+            await PendingChanges.SaveAsync(snapshot, pet => pet.Changes, PetRepository.UpdatePets);
         }
         catch (Exception ex)
         {
